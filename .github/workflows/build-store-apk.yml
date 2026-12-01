@@ -3,6 +3,10 @@ name: Build Store APK (Xiaomi)
 # 国内应用商店版本：手动触发，复用正式签名，产物只作为 Actions Artifact 提供。
 # 不创建 GitHub Release，避免与官网自更新版本混在一起。
 on:
+  # 用 store-v* 标签触发：不需要把工作流先合并到默认分支
+  push:
+    tags:
+      - 'store-v*'
   workflow_dispatch:
 
 concurrency:
