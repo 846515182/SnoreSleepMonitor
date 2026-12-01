@@ -102,7 +102,10 @@ const CURRENT_VERSION = (Constants.expoConfig?.version as string) || '0.0.0';
  * 国内商店明确禁止应用内下载/安装 APK，因此商店版不检查更新、不申请安装权限；
  * 官网 GitHub 版仍保留原有的更新能力。
  */
-const IS_STORE_BUILD = Constants.expoConfig?.extra?.storeBuild === true;
+const IS_STORE_BUILD =
+  Constants.expoConfig?.extra?.storeBuild === true ||
+  // 兜底：Metro 会在打包时把 EXPO_PUBLIC_* 内联成字面量，避免个别机型读不到 expoConfig.extra
+  process.env.EXPO_PUBLIC_STORE_BUILD === '1';
 const PRIVACY_POLICY_URL =
   (Constants.expoConfig?.extra?.privacyPolicyUrl as string) ||
   'https://github.com/846515182/SnoreSleepMonitor/blob/main/PRIVACY.md';

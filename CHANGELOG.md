@@ -3,6 +3,24 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v1.9.1 - 2026-12-01
+
+### 🏪 小米应用商店上架准备
+
+- **应用名称改为「静夜睡眠记录」**：桌面图标与系统应用列表显示中文名，英文 slug 与包名保持不变。
+- **新增商店构建（`STORE_BUILD=1`）**：
+  - 移除 `REQUEST_INSTALL_PACKAGES` 权限，并在清单中显式 `tools:node="remove"`；
+  - 关闭启动时与应用内「检查更新」，不再下载或安装外部 APK；
+  - 隐私说明与隐私政策按版本区分：商店版明确“不发起任何网络请求”。
+- 新增 `Build Store APK (Xiaomi)` 工作流：手动触发、复用正式签名、校验合并清单中无安装权限，
+  产物以 Actions Artifact 形式提供，不创建 GitHub Release。
+- 新增上架资料包：应用商店文案、权限用途说明、512×512 图标、可托管的隐私政策 HTML 与审核风险提示。
+
+### ✅ 测试
+
+- `npm run typecheck`、`npm test`（165 项）通过；
+- 分别用默认参数与 `STORE_BUILD=1` 执行 `expo prebuild`，验证商店版清单不含安装权限。
+
 ## v1.9.0 - 2026-11-25
 
 ### 🎛️ 识别更可靠：从「固定阈值」升级为「自适应 + 质量门控」

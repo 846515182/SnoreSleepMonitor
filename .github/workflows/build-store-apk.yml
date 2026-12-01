@@ -1,0 +1,150 @@
+name: Build Store APK (Xiaomi)
+
+# 国内应用商店版本：手动触发，复用正式签名，产物只作为 Actions Artifact 提供。
+# 不创建 GitHub Release，避免与官网自更新版本混在一起。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-store-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=512m"
+      STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      # 商店构建：移除安装未知应用权限，关闭应用内更新
+      STORE_BUILD: '1'
+      # 同时注入 EXPO_PUBLIC_*，由 Metro 在打包时内联，双保险
+      EXPO_PUBLIC_STORE_BUILD: '1'
+      # 在仓库 Settings -> Variables 配置国内可访问的隐私政策地址；未配置时回退到 GitHub
+      PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify version consistency
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          APP_NAME=$(node -p "require('./app.json').expo.name")
+          echo "Building $APP_NAME $VERSION"
+          if [ "$APP_VERSION" != "$VERSION" ]; then
+            echo "app.json version $APP_VERSION does not match package.json $VERSION"
+            exit 1
+          fi
+          STORE_FLAG=$(node -p "require('./app.config.js').expo.extra.storeBuild")
+          if [ "$STORE_FLAG" != "true" ]; then
+            echo "STORE_BUILD=1 did not reach app.config.js"
+            exit 1
+          fi
+          node -e "
+            const p = require('./app.config.js').expo.android.permissions || [];
+            if (p.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
+              console.error('store build must not request REQUEST_INSTALL_PACKAGES');
+              process.exit(1);
+            }
+          "
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Prebuild Android (store build)
+        run: npx expo prebuild --platform android
+
+      - name: Assert store manifest basics
+        run: |
+          grep -q "静夜睡眠记录" android/app/src/main/res/values/strings.xml
+          # blockedPermissions 会生成带 tools:node="remove" 的条目；
+          # 只要没有"普通"的安装权限声明即可（构建后再对合并清单做最终校验）。
+          if grep -q 'REQUEST_INSTALL_PACKAGES' android/app/src/main/AndroidManifest.xml; then
+            grep -q 'tools:node="remove"' android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Bundle JS into APK
+        run: |
+          mkdir -p android/app/src/main/assets
+          npx react-native bundle --platform android --dev false --entry-file index.ts --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res/
+
+      - name: Prepare release keystore
+        run: |
+          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
+          test -s android/app/release.keystore
+
+      - name: Assert release signing config was injected
+        run: grep -q "SNORE_RELEASE_SIGNING_GUARD" android/app/build.gradle
+
+      - name: Build Release APK
+        id: build-release-apk
+        working-directory: ./android
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --max-workers=1 --stacktrace 2>&1 | tee /tmp/gradle-build.log
+        continue-on-error: true
+
+      - name: Print build log tail on failure
+        if: steps.build-release-apk.outcome == 'failure'
+        run: tail -n 200 /tmp/gradle-build.log
+
+      - name: Fail if build failed
+        if: steps.build-release-apk.outcome == 'failure'
+        run: exit 1
+
+      - name: Verify merged manifest has no install permission
+        run: |
+          MERGED=$(find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | head -1)
+          echo "Merged manifest: $MERGED"
+          test -n "$MERGED"
+          if grep -q 'REQUEST_INSTALL_PACKAGES' "$MERGED"; then
+            echo "商店版合并清单仍包含 REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+
+      - name: Verify signature and package artifact
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | head -5
+          VERSION=$(node -p "require('./package.json').version")
+          OUT="jingye-sleep-record-v${VERSION}-xiaomi.apk"
+          cp "$APK" "$OUT"
+          sha256sum "$OUT" > "$OUT.sha256"
+          cat "$OUT.sha256"
+
+      - name: Upload store APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-store-apk
+          path: |
+            jingye-sleep-record-*-xiaomi.apk
+            jingye-sleep-record-*-xiaomi.apk.sha256
+          if-no-files-found: error

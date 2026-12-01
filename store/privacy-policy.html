@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>静夜睡眠记录 · 隐私政策</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px 64px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    line-height: 1.8;
+    color: #1f2933;
+    background: #f6f8fa;
+  }
+  main {
+    max-width: 760px;
+    margin: 0 auto;
+    background: #fff;
+    border-radius: 16px;
+    padding: 40px 36px 48px;
+    box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+  }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 19px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 1px solid #e5e9ef; }
+  p, li { font-size: 15px; }
+  ul { padding-left: 22px; }
+  .meta { color: #6b7785; font-size: 14px; margin-bottom: 24px; }
+  .note { background: #eef6ff; border-left: 4px solid #2f80ed; padding: 12px 16px; border-radius: 8px; margin: 16px 0; }
+  .warn { background: #fff7e6; border-left: 4px solid #e6a23c; padding: 12px 16px; border-radius: 8px; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border: 1px solid #e5e9ef; vertical-align: top; }
+  th { background: #f2f5f9; font-weight: 600; }
+  a { color: #2f80ed; word-break: break-all; }
+  footer { margin-top: 40px; color: #6b7785; font-size: 13px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0f1419; color: #dbe2ea; }
+    main { background: #161d25; box-shadow: none; }
+    h2 { border-color: #27313c; }
+    th { background: #1d2630; }
+    th, td { border-color: #27313c; }
+    .meta, footer { color: #93a1b0; }
+    .note { background: #16283d; }
+    .warn { background: #33291a; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>静夜睡眠记录 · 隐私政策</h1>
+  <p class="meta">生效日期：2026-12-01　|　适用版本：1.9.1 及以上　|　开发者：静夜睡眠记录 开发团队</p>
+
+  <p>静夜睡眠记录（英文名 SnoreSleepMonitor，下称“本应用”）是一款完全在你的设备上运行的睡眠声音记录工具。我们以“数据不出手机”为默认设计原则。</p>
+
+  <h2>一、我们收集什么</h2>
+  <p><strong>我们不收集任何个人身份信息，不接入广告、统计或第三方分析 SDK。</strong>本应用没有后端服务器，也不上传任何录音、历史记录或设备信息。</p>
+  <ul>
+    <li><strong>应用商店版本</strong>（小米应用商店等渠道）：不发起任何网络请求，不包含应用内下载或安装功能。</li>
+    <li><strong>官网 GitHub 版本</strong>：在你同意隐私说明后，应用启动时或你主动点击“检查更新”时会访问本仓库的 GitHub Releases API；你确认更新后才会下载 APK 及其校验文件，并在本机校验 SHA-256。该过程不会上传任何录音或历史记录。</li>
+  </ul>
+
+  <h2>二、麦克风与录音</h2>
+  <ul>
+    <li>麦克风权限仅在你首次点击“开始睡眠监测”时申请；</li>
+    <li>录音（WAV，16kHz）与声音识别（YAMNet，设备端 TFLite 推理）<strong>全部在本机完成</strong>，音频文件不会上传到任何服务器；</li>
+    <li>录音文件保存在应用私有存储目录，<strong>3 天后自动清理</strong>，也可在历史记录详情页删除单条记录及录音；</li>
+    <li>你可以在系统设置中随时撤销麦克风权限，撤销后监测功能不可用。</li>
+  </ul>
+
+  <h2>三、本机存储的数据</h2>
+  <table>
+    <thead><tr><th>数据</th><th>位置</th><th>保留时间</th><th>删除方式</th></tr></thead>
+    <tbody>
+      <tr><td>睡眠历史记录</td><td>应用私有存储（AsyncStorage）</td><td>直至你删除</td><td>详情页“删除此记录”</td></tr>
+      <tr><td>录音文件</td><td>应用私有目录</td><td>3 天</td><td>自动清理 / 删除单条记录</td></tr>
+      <tr><td>隐私同意与主题偏好</td><td>应用私有存储</td><td>永久</td><td>卸载应用</td></tr>
+      <tr><td>进行中会话快照</td><td>应用私有存储</td><td>会话结束后即删</td><td>自动</td></tr>
+    </tbody>
+  </table>
+  <p>卸载应用会一并删除以上全部数据。系统云备份已关闭（Android 清单设置 <code>allowBackup=false</code>），数据只存在于本机应用私有目录。</p>
+
+  <h2>四、权限用途</h2>
+  <table>
+    <thead><tr><th>权限</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td>RECORD_AUDIO</td><td>录制环境音，在本地识别打鼾、磨牙、梦话、翻身与环境噪音</td></tr>
+      <tr><td>FOREGROUND_SERVICE / FOREGROUND_SERVICE_MICROPHONE</td><td>息屏或切到后台时保持录音，并在通知栏持续提示“监测中”</td></tr>
+      <tr><td>WAKE_LOCK</td><td>阻止系统休眠打断整夜监测</td></tr>
+      <tr><td>POST_NOTIFICATIONS（Android 13+）</td><td>显示“监测中”通知，让你知道应用仍在录音</td></tr>
+      <tr><td>REQUEST_INSTALL_PACKAGES</td><td>仅官网 GitHub 版本：你确认后安装应用内下载的更新；应用商店版本不申请该权限</td></tr>
+    </tbody>
+  </table>
+
+  <h2>五、健康数据声明</h2>
+  <div class="warn">
+    本应用提供的呼吸暂停风险提示、睡眠质量评分均基于麦克风声音估算，<strong>仅供参考，不构成医疗诊断</strong>。
+    如有疑虑请就医进行专业睡眠监测（多导睡眠图）。
+  </div>
+
+  <h2>六、儿童隐私</h2>
+  <p>本应用不面向 13 岁以下儿童，也未面向儿童收集任何信息。</p>
+
+  <h2>七、政策变更</h2>
+  <p>政策如有实质变更，会随新版本的更新说明一并公布，版本号即生效日期。</p>
+
+  <h2>八、联系我们</h2>
+  <p>开发者：静夜睡眠记录 开发团队</p>
+  <p>问题反馈：<a href="https://github.com/846515182/SnoreSleepMonitor/issues">https://github.com/846515182/SnoreSleepMonitor/issues</a></p>
+
+  <footer>本页面为静态隐私政策，可托管在任意 HTTPS 静态站点。上架时请将小米开发者后台的“隐私政策地址”填写为托管后的公网 URL。</footer>
+</main>
+</body>
+</html>
