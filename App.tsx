@@ -45,6 +45,7 @@ import {
   DEFAULT_TURN_CONFIDENCE,
 } from './src/logic/frame';
 import { SoundEventDetector } from './src/logic/detector';
+import { isNativeCaptureHealthy } from './src/logic/audioHealth';
 import { compareVersion } from './src/logic/version';
 import { summarizeSession } from './src/logic/session';
 import { isRecordingExpired } from './src/logic/retention';
@@ -202,6 +203,8 @@ function AppInner() {
   const [denoiseRecording, setDenoiseRecording] = useState(true);
   const [isSnoringNow, setIsSnoringNow] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false); // true = 使用 expo-av 降级，无 AI 模型
+  const [monitorWarning, setMonitorWarning] = useState<string | null>(null);
+  const nativeStartErrorRef = useRef<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   // UI 只读派生值：计数与时长都来自 reducer 内的单一聚合状态，不再各存一份
   const sessions = monitorState.sessions;
@@ -859,8 +862,7 @@ function AppInner() {
   };
 
   /**
-   * Android 13+ 需要运行时申请通知权限，否则前台服务的「监测中」通知不会显示，
-   * 用户看不到应用仍在录音，既缺安全感也会误以为已经停止。
+   * Android 13+ 通知权限用于显示监测状态；拒绝权限不一定阻止前台服务本身运行。
    */
   const requestNotificationPermission = async () => {
     if (Platform.OS !== 'android') return;
@@ -872,7 +874,7 @@ function AppInner() {
       if (status) return;
       await PermissionsAndroid.request(perm, {
         title: '显示「监测中」通知',
-        message: '用于在息屏/后台时显示监测状态，避免系统静默停止录音。',
+        message: '用于显示后台监测状态与异常提示；允许通知有助于及时发现中断，但不能阻止系统回收应用。',
         buttonNegative: '暂不',
         buttonPositive: '允许',
       });
@@ -937,6 +939,10 @@ function AppInner() {
 
     try {
       await setupAudioMode();
+      // 在录音开始前完成通知权限请求；拒绝不阻止录音，但会降低前台服务的可见性。
+      await requestNotificationPermission();
+      nativeStartErrorRef.current = null;
+      setMonitorWarning(null);
 
       // 优先使用原生 AudioMeter 模块（Android），失败时自动降级到 expo-av
       let nativeStarted = false;
@@ -958,6 +964,21 @@ function AppInner() {
           }
           // 原生模块：用 AudioRecord 录音 + YAMNet 模型实时推理
           const recordingUri = await AudioMeter.startRecording(saveRecording);
+          // startRecording Promise 仅代表原生初始化完成；等待实际分类首帧，避免服务
+          // 异步启动失败或麦克风无输入时，界面提前显示“监测中”。
+          const readyUntil = Date.now() + 8000;
+          let nativeReady = false;
+          while (Date.now() < readyUntil) {
+            if (nativeStartErrorRef.current) throw new Error(nativeStartErrorRef.current);
+            const firstResult = await AudioMeter.getLatestResult();
+            if (firstResult?.stalled === true) throw new Error('原生音频线程启动后立即中断');
+            if (typeof firstResult?.windowId === 'number' && firstResult.windowId >= 0) {
+              nativeReady = true;
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+          if (!nativeReady) throw new Error('等待原生音频首帧超时，请检查麦克风权限或重试');
           recordingUriRef.current = recordingUri;
           useNativeMeterRef.current = true;
           nativeStarted = true;
@@ -1026,6 +1047,9 @@ function AppInner() {
             // onRecordingStatusUpdate 回调：比 getStatusAsync 更可靠地获取 metering
             if (status.isRecording && typeof (status as any).metering === 'number') {
               lastMeteringRef.current = (status as any).metering;
+            } else if (!status.isRecording && monitorRef.current.phase === 'monitoring') {
+              audioStalledRef.current = true;
+              setMonitorWarning('兼容录音已停止或状态不可用，当前记录可能不完整。请停止本次监测并重新开始。');
             }
           },
           CHUNK_MS,
@@ -1054,23 +1078,22 @@ function AppInner() {
       sendMonitor({ type: 'start/session-reset' });
       // 立即写一份快照，即使刚启动就崩溃也有据可查（starting 阶段允许写）
       await writeActiveSnapshot(0);
-      // Android 13+：申请通知权限，让「监测中」通知可见
-      requestNotificationPermission();
-
       // 用递归 setTimeout 替代 setInterval，避免 async monitorLoop 调用重叠
       const runLoop = async () => {
-        await monitorLoop();
-        tickCountRef.current += 1;
-        // 原生路径的 applyNativeResult 已按「事件变化或 5 分钟」落盘；
-        // 只有 expo-av 兼容模式没有那条推送，才靠定时器每约 30 秒写一次快照。
-        if (
-          !useNativeMeterRef.current &&
-          tickCountRef.current % ACTIVE_SNAPSHOT_TICKS === 0
-        ) {
-          writeActiveSnapshot(Date.now() - startTimeRef.current);
-        }
-        if (monitorTimerRef.current !== null) {
-          monitorTimerRef.current = setTimeout(runLoop, CHUNK_MS);
+        try {
+          await monitorLoop();
+          tickCountRef.current += 1;
+          // 兼容模式没有原生推送，只能依赖 JS 定时器周期性保存快照。
+          if (!useNativeMeterRef.current && tickCountRef.current % ACTIVE_SNAPSHOT_TICKS === 0) {
+            await writeActiveSnapshot(Date.now() - startTimeRef.current);
+          }
+        } catch (e) {
+          console.warn('监测循环异常', e);
+          setMonitorWarning('监测循环发生错误，数据可能不完整。请停止本次监测后重试。');
+        } finally {
+          if (monitorTimerRef.current !== null && monitorRef.current.phase === 'monitoring') {
+            monitorTimerRef.current = setTimeout(runLoop, CHUNK_MS);
+          }
         }
       };
       monitorTimerRef.current = setTimeout(runLoop, CHUNK_MS);
@@ -1078,6 +1101,7 @@ function AppInner() {
     } catch (e) {
       console.error('开始录音失败', e);
       Alert.alert('启动失败', String(e));
+      setMonitorWarning(String(e));
       // 启动失败时可能已经拉起原生录音/前台服务；必须先收尾，否则麦克风会一直占用，
       // 而且入口 guard 会让用户无法再次启动。
       sendMonitor({ type: 'start/failed' });
@@ -1111,6 +1135,11 @@ function AppInner() {
     // 又改事件，甚至把刚清掉的快照写回来。
     const phase = monitorRef.current.phase;
     if (phase === 'idle' || phase === 'stopping') return;
+    // stalled 不依赖 windowId 去重；重复/迟到帧也必须能报告采集故障。
+    if (result?.stalled === true) {
+      audioStalledRef.current = true;
+      setMonitorWarning('检测到音频采集已中断，当前记录可能不完整。请停止本次监测并重新开始。');
+    }
     try {
       const metering = typeof result.amplitudeDb === 'number' ? result.amplitudeDb : -100;
       const confs: Record<string, number> = result.confidences || {};
@@ -1131,7 +1160,6 @@ function AppInner() {
       // 原生启动时 windowId 复位为 -1；有效帧必须 >=0，且用 <= 挡住乱序和旧会话迟到帧。
       if (!shouldAcceptNativeFrame(phase, windowId, lastWindowIdRef.current)) return;
       lastWindowIdRef.current = windowId;
-      if (result.stalled === true) audioStalledRef.current = true;
 
       // 帧级分类收敛到 src/logic/frame.ts：App 与「整晚模拟」测试用同一套规则。
       // 阈值取本次渲染的 state：轮询路径经 applyNativeResultRef 调用，闭包始终是最新一次渲染的。
@@ -1187,6 +1215,8 @@ function AppInner() {
     const errSub = DeviceEventEmitter.addListener('AudioMeterError', (message: string) => {
       console.warn('原生录音服务异常', message);
       audioStalledRef.current = true;
+      nativeStartErrorRef.current = message;
+      setMonitorWarning(`后台录音已中断：${message}。请停止本次监测并重新开始。`);
     });
     return () => {
       sub.remove();
@@ -1697,16 +1727,30 @@ function AppInner() {
       if (nextAppState === 'active') {
         // 从系统设置里授权后回到 App：重新读一次，否则首页还挂着「未获得麦克风权限」
         hasMicPermission().then((ok) => setHasPermission(ok)).catch(() => {});
+        if (monitorRef.current.phase === 'monitoring' && useNativeMeterRef.current && AudioMeter) {
+          AudioMeter.getLatestResult().then((result: any) => {
+            if (!isNativeCaptureHealthy(result, Date.now())) {
+              audioStalledRef.current = true;
+              setMonitorWarning('后台期间音频采集已中断，当前记录可能不完整。请停止本次监测并重新开始。');
+            }
+          }).catch((e: unknown) => {
+            console.warn('恢复前台后校验原生采集状态失败', e);
+            setMonitorWarning('无法确认后台录音状态，当前记录可能不完整。');
+          });
+        }
       }
       if (nextAppState === 'background' || nextAppState === 'inactive') {
         if (isMonitoring) {
-          // 前台服务会持有麦克风并显示通知，用户回到前台时界面继续刷新即可。
-          console.log('App moved to background while monitoring; foreground service keeps recording.');
+          // 前台服务只能尽力维持采集，进程仍可能被系统回收。
+          console.log('App moved to background while monitoring; capture may still be interrupted by the OS.');
+          if (isFallbackMode) {
+            setMonitorWarning('当前为兼容模式，切到后台后录音或检测可能暂停。请保持应用前台并留意采集状态。');
+          }
         }
       }
     });
     return () => subscription.remove();
-  }, [isMonitoring]);
+  }, [isMonitoring, isFallbackMode]);
 
   useEffect(() => {
     if (screen !== 'detail') {
@@ -1902,7 +1946,17 @@ function AppInner() {
         <InfoBanner
           variant="info"
           icon="information-circle-outline"
-          message="兼容模式：仅检测音量，不区分鼾声/磨牙等事件。"
+          message="兼容模式：仅检测音量，不区分鼾声/磨牙等事件；后台持续运行无法保证。"
+          styles={styles}
+          T={T}
+        />
+      )}
+
+      {monitorWarning && isMonitoring && (
+        <InfoBanner
+          variant="warning"
+          icon="warning-outline"
+          message={monitorWarning}
           styles={styles}
           T={T}
         />
@@ -1959,7 +2013,7 @@ function AppInner() {
         {isMonitoring && (
           <View style={styles.tipRow}>
             <Ionicons name="battery-charging" size={13} color={T.textTertiary} />
-            <Text style={styles.tipText}>监测中 · 已启用后台录音，可息屏运行，建议连接充电器</Text>
+            <Text style={styles.tipText}>监测中 · 后台录音为尽力运行，系统或厂商仍可能中断；建议连接充电器</Text>
           </View>
         )}
       </View>
@@ -2567,7 +2621,7 @@ function AppInner() {
           icon="battery-charging-outline"
           color={T.dangerText}
           title="后台运行"
-          description="息屏后持续录音需允许后台运行，部分品牌（小米 / 华为 / OPPO / vivo）还需在省电策略中关闭限制。"
+          description="按钮仅打开系统省电设置页；请手动查找本应用并设为不受限制。厂商策略各异，前台服务仍不能保证进程不被回收。"
           styles={styles}
         >
           <TouchableOpacity
