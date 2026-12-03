@@ -24,7 +24,7 @@
   "devDependencies": {
     "@react-native-community/cli": "^21.0.0",
     "@react-native/metro-config": "^0.88.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/react": "~19.3.0"
   },
   "scripts": {
