@@ -162,8 +162,15 @@ jobs:
             cat "$APK_DIR/SHA256SUMS"
             echo '```'
           } > "$NOTES_FILE"
-          gh release create "$TAG" "$APK_DIR/app-release.apk" "$APK_DIR/SHA256SUMS" \
-            --title "$TAG" \
-            --notes-file "$NOTES_FILE" \
-            --target "${{ github.sha }}" \
-            --repo "${{ github.repository }}"
+          # 重跑/先建 Release 时不再因同名 Release 失败；新发布仅在签名 APK 就绪后创建。
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_DIR/app-release.apk" "$APK_DIR/SHA256SUMS" \
+              --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" "$APK_DIR/app-release.apk" "$APK_DIR/SHA256SUMS" \
+              --title "$TAG" \
+              --notes-file "$NOTES_FILE" \
+              --target "${{ github.sha }}" \
+              --repo "${{ github.repository }}"
+          fi

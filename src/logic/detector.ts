@@ -8,7 +8,7 @@
  */
 
 import type { SoundEvent } from '../types';
-import { classifyFinalEvent, GRACE_MS, percentile } from './events';
+import { classifyFinalEvent, countEnvelopeReversals, GRACE_MS, percentile } from './events';
 
 /**
  * 两帧之间超过这个间隔就认为中间断过（锁屏定时器被暂停、应用被冻结、
@@ -166,6 +166,7 @@ export class SoundEventDetector {
       {
         modulationDb: percentile(d.dbs, 0.9) - percentile(d.dbs, 0.1),
         bursts: d.bursts,
+        envelopeReversals: countEnvelopeReversals(d.dbs),
       }
     );
     if (!classified) return null;

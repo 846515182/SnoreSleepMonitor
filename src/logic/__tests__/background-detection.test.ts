@@ -245,3 +245,12 @@ test('原生音频心跳：saveRecording=false 也能发现录音线程停摆', 
   assert.ok(plugin.includes('lastAudioAt'), '缺少音频读取心跳');
   assert.ok(plugin.includes('heartbeatStalled'), '快照没有根据心跳上报 stalled');
 });
+
+test('原生 stop 超时且已有录音候选时将会话标为中断，不播放未收尾 WAV', () => {
+  const app = read('App.tsx');
+  const stop = app.slice(app.indexOf('const stopMonitoring'), app.indexOf('const deleteSession'));
+  assert.ok(stop.includes('const nativeStopTimedOut = useNativeMeterRef.current && !uri'), '未识别原生 stop 超时');
+  assert.ok(stop.includes('Boolean(recordingUriRef.current)'), '未确认本次曾有录音文件候选');
+  assert.ok(stop.includes('audioStalledRef.current = true'), 'stop 超时没有标记会话不完整');
+  assert.ok(stop.includes('recordingUri: uri'), '历史不能把尚未安全收尾的候选 WAV 关联为可播放录音');
+});

@@ -5,8 +5,10 @@
  * 抄错了也发现不了；现在收敛到这里，单元测试跑的就是线上那一套。
  */
 
-/** 鼾声的最低音量（dBFS）：太轻的声音不可能是一个人躺在手机旁边打鼾 */
-export const SNORE_MIN_DB = -48;
+/** 鼾声最低音量（dBFS）：与 Android 原生 -60dBFS 推理静音门槛对齐，避免二次过滤丢掉已分类的轻鼾声 */
+export const SNORE_MIN_DB = -60;
+/** 疑似暂停的鼾声收口需为近场声；较轻的背景分类仍可参与鼾声结构判定，但不单独结束暂停。 */
+export const APNEA_SNORE_MIN_DB = -48;
 
 /**
  * 翻身/床体噪声的最低音量：被褥摩擦、床架吱呀通常在 -55dB 以上。
@@ -58,9 +60,9 @@ export interface FrameFlags {
 /**
  * 判断一帧属于哪类声音。
  *
- * 三道鼾声门槛：本帧 top 是 snoring、置信度过阈值、音量不能太小。
- * 加音量门槛是因为远处的电视声/雨声偶尔也会被 YAMNet 判成 snoring，
- * 但它们到手机时已经很轻；真人打鼾（手机放床头）基本都在 -50dB 以上。
+ * 三道鼾声门槛：本帧 top 是 snoring、置信度过阈值、音量高于原生推理静音门槛。
+ * 远处稳定噪声由事件级包络/呼吸结构过滤，不能用比原生推理门槛高 12dB 的帧门槛
+ * 预先丢掉较轻的真实鼾声。
  */
 export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   const sConf = frame.confidences.snoring ?? 0;
@@ -93,5 +95,6 @@ export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   const loud = snore || grind || talk || turn;
   const apneaSound = aConf >= APNEA_SOUND_CONF;
 
-  return { snore, grind, talk, turn, apneaSound, loud, breath: snore || apneaSound };
+  const breath = apneaSound || (snore && frame.amplitudeDb >= APNEA_SNORE_MIN_DB);
+  return { snore, grind, talk, turn, apneaSound, loud, breath };
 }

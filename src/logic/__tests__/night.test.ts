@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  APNEA_SNORE_MIN_DB,
   classifyFrame,
   DEFAULT_GRIND_CONFIDENCE,
   DEFAULT_SNORE_CONFIDENCE,
@@ -45,6 +46,7 @@ type Scene =
   | 'steadyFan'
   | 'noisySnore'
   | 'continuousSnore'
+  | 'continuousSoftSnore'
   | 'lowConfSnore'
   | 'fakeSnore'
   | 'snoreLoose'
@@ -96,6 +98,13 @@ function frameAt(scene: Scene, i: number): FrameInput {
         topClass: 'snoring',
         confidences: { snoring: 0.78, noise: 0.1 },
         amplitudeDb: i % 2 === 0 ? -34 : -39,
+      };
+    case 'continuousSoftSnore':
+      // 模型连续判 snoring、置信度仅 0.58；软声压但仍高于原生 -60dBFS 静音门槛
+      return {
+        topClass: 'snoring',
+        confidences: { snoring: 0.58, noise: 0.3 },
+        amplitudeDb: i % 2 === 0 ? -50 : -58,
       };
     case 'lowConfSnore':
       return i % 4 < 2
@@ -170,7 +179,7 @@ function runNight(frames: Frame[], minSilenceMs = 15_000, th: Thresholds = TH) {
     const input = frameAt(f.scene, f.index);
     const flags = classifyFrame(input, th);
     const ap = apnea.onFrame(f.t, {
-      loud: flags.loud || flags.apneaSound,
+      loud: (flags.loud && input.amplitudeDb >= APNEA_SNORE_MIN_DB) || flags.apneaSound,
       breath: flags.breath,
     });
     if (ap) {
@@ -240,6 +249,7 @@ test('稳态噪声（风扇被判成 snoring、音量不变）一整晚 0 条', 
   const { events, apneas } = runNight(
     buildNight([
       ['steadyFan', 600],
+      ['farSnore', 600], // 远处稳定声音：放宽帧音量下限后，仍需由事件级包络过滤
       ['quiet', 600],
       ['steadyFan', 600],
     ])
@@ -314,6 +324,11 @@ test('嘈杂房间：-40dB 风扇底噪下的鼾声仍能记到（起伏被压�
 
 test('连续长鼾（没有换气停顿）20 秒仍然记 1 条', () => {
   const { events } = runNight(buildNight([['continuousSnore', 20]]));
+  assert.equal(events.filter((e) => e.type === 'snore').length, 1);
+});
+
+test('连续中等置信度软鼾声（0.58、-50/-58dBFS）有呼吸包络起伏时应记 1 条', () => {
+  const { events } = runNight(buildNight([['continuousSoftSnore', 30]]));
   assert.equal(events.filter((e) => e.type === 'snore').length, 1);
 });
 

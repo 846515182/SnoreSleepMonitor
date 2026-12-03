@@ -38,6 +38,7 @@ import type { Screen, SleepSession, SoundEvent, ThemePreference } from './src/ty
 import { ApneaTracker, apneaMinSilenceMs, type ApneaEvent } from './src/logic/apnea';
 import { clipFinished, clipStartMs, planEventAudio, selectSnoreClips } from './src/logic/clips';
 import {
+  APNEA_SNORE_MIN_DB,
   classifyFrame,
   DEFAULT_SNORE_CONFIDENCE,
   DEFAULT_GRIND_CONFIDENCE,
@@ -47,6 +48,7 @@ import {
 import { SoundEventDetector } from './src/logic/detector';
 import { isNativeCaptureHealthy } from './src/logic/audioHealth';
 import { compareVersion } from './src/logic/version';
+import { getUpdatePresentation, type UpdateStage } from './src/logic/updateUi';
 import { summarizeSession } from './src/logic/session';
 import { isRecordingExpired } from './src/logic/retention';
 import { formatClock, formatDuration, formatTime } from './src/utils/format';
@@ -240,6 +242,8 @@ function AppInner() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadStatus, setDownloadStatus] = useState('准备下载…');
+  const [downloadStage, setDownloadStage] = useState<UpdateStage>('preparing');
+  const updatePresentation = getUpdatePresentation(downloadStage, downloadProgress);
 
   // 首次启动先展示隐私与用途说明，用户同意后再请求麦克风权限
   // （null = 启动加载中，false = 尚未同意，true = 已同意）
@@ -445,6 +449,7 @@ function AppInner() {
           onDownloading: setIsDownloading,
           onProgress: setDownloadProgress,
           onStatus: setDownloadStatus,
+          onStage: setDownloadStage,
         },
       },
       cleanOldRecordings
@@ -452,6 +457,7 @@ function AppInner() {
   };
 
   const cancelDownload = () => {
+    if (!updatePresentation.canCancel) return;
     cancelActiveDownload();
     setIsDownloading(false);
     setDownloadProgress(0);
@@ -899,6 +905,19 @@ function AppInner() {
     }
   };
 
+  const confirmVolumeOnlyFallback = (reason: string): Promise<boolean> =>
+    new Promise((resolve) => {
+      Alert.alert(
+        '鼾声识别不可用',
+        `本次无法启动本地声音分类（${reason}）。继续后只会显示音量，不会记录鼾声、磨牙或梦话事件。`,
+        [
+          { text: '取消启动', style: 'cancel', onPress: () => resolve(false) },
+          { text: '继续，仅检测音量', onPress: () => resolve(true) },
+        ],
+        { cancelable: false, onDismiss: () => resolve(false) }
+      );
+    });
+
   const startMonitoring = async () => {
     // 防重入：状态机不在 idle（starting/monitoring/stopping）或原生引用仍活跃都直接返回。
     // 状态机在 sendMonitor 里同步更新 ref，双击的第二次调用会读到 starting。
@@ -944,8 +963,9 @@ function AppInner() {
       nativeStartErrorRef.current = null;
       setMonitorWarning(null);
 
-      // 优先使用原生 AudioMeter 模块（Android），失败时自动降级到 expo-av
+      // 优先使用原生 AudioMeter 模块（Android）；不可用时必须明确确认“仅音量”模式
       let nativeStarted = false;
+      let nativeFallbackReason = '当前设备未提供原生分类模块';
       if (Platform.OS === 'android' && AudioMeter) {
         try {
           // 把 JS 设置页里的阈值同步给原生模块，保证两端判定一致
@@ -985,8 +1005,9 @@ function AppInner() {
           setIsFallbackMode(false);
         } catch (nativeErr) {
           console.warn('原生 AudioMeter 启动失败，降级到 expo-av', nativeErr);
+          nativeFallbackReason = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
           useNativeMeterRef.current = false;
-          setIsFallbackMode(true);
+          setIsFallbackMode(false);
           // 原生模块可能已部分初始化资源，尝试释放避免泄漏。
           try {
             await AudioMeter.stopRecording();
@@ -997,6 +1018,12 @@ function AppInner() {
       }
       if (!nativeStarted) {
         useNativeMeterRef.current = false;
+        if (!(await confirmVolumeOnlyFallback(nativeFallbackReason))) {
+          setIsFallbackMode(false);
+          deactivateKeepAwake('monitor').catch(() => {});
+          sendMonitor({ type: 'start/failed' });
+          return;
+        }
         setIsFallbackMode(true);
         // 兼容模式（iOS / 原生启动失败）必须依赖 expo-av 写临时 m4a 才能拿到 metering。
         // 用户关闭「保存录音」时不能偷偷整晚写文件，直接说明限制并停止启动。
@@ -1174,9 +1201,15 @@ function AppInner() {
       );
 
       setIsSnoringNow(flags.loud);
-      // loud = 任意事件帧，用于锚定静音起点；
+      // 暂停计时只用近场响声锚定，低音量鼾声候选仍交给事件检测器处理；
       // breath = 鼾声帧或异常呼吸音，用于「收口」一次疑似暂停（普通噪声不收口）。
-      trackSilence({ loud: flags.loud || flags.apneaSound, breath: flags.breath }, sessionElapsed);
+      trackSilence(
+        {
+          loud: (flags.loud && metering >= APNEA_SNORE_MIN_DB) || flags.apneaSound,
+          breath: flags.breath,
+        },
+        sessionElapsed
+      );
       const finished = detectorRef.current.push(sessionElapsed, flags, sConf, metering);
       if (finished) recordEvent(finished);
       updateNoiseTotals();
@@ -1314,6 +1347,14 @@ function AppInner() {
           recordingRef.current = null;
         }
       }
+    }
+
+    // 原生返回空 URI 且本次启动曾创建录音文件，表示录音线程可能超时仍在收尾。
+    // 不把仍可能写入的 WAV 作为可播放文件，但必须把会话标记为中断。
+    const nativeStopTimedOut = useNativeMeterRef.current && !uri && Boolean(recordingUriRef.current);
+    if (nativeStopTimedOut) {
+      audioStalledRef.current = true;
+      console.error('原生录音停止超时：保留事件记录，但不关联尚未验证的 WAV 文件');
     }
 
     try {
@@ -2165,7 +2206,7 @@ function AppInner() {
             <InfoBanner
               variant="warning"
               icon="alert-circle-outline"
-              message="上次监测中途中断，事件记录可能不完整；音频末尾可能缺失。"
+              message="监测或录音文件收尾中断，事件记录可能不完整；录音可能无法回放或末尾缺失。"
               styles={styles}
               T={T}
             />
@@ -2737,31 +2778,44 @@ function AppInner() {
         transparent
         animationType="fade"
         visible={isDownloading}
-        onRequestClose={() => {}}
+        onRequestClose={() => {
+          if (updatePresentation.canCancel) cancelDownload();
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.updateModal}>
             <View style={styles.updateIconCircle}>
               <Ionicons name="cloud-download-outline" size={32} color={T.primaryText} />
             </View>
-            <Text style={styles.updateModalTitle}>正在下载更新</Text>
+            <Text style={styles.updateModalTitle}>{updatePresentation.title}</Text>
             <Text style={styles.updateModalStatus}>{downloadStatus}</Text>
-            <View style={styles.progressTrack}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${Math.round(downloadProgress * 100)}%` },
-                ]}
-              />
-            </View>
-            <Text style={styles.updateModalPercent}>
-              {Math.round(downloadProgress * 100)}%
-            </Text>
+            {updatePresentation.showProgress ? (
+              <>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${updatePresentation.percent}%` },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.updateModalPercent}>{updatePresentation.percent}%</Text>
+              </>
+            ) : (
+              <ActivityIndicator size="small" color={T.primaryText} />
+            )}
             <TouchableOpacity
-              style={[styles.mainButton, styles.stopButton, { marginTop: 16, paddingVertical: 12 }]}
+              style={[
+                styles.mainButton,
+                updatePresentation.canCancel ? styles.stopButton : styles.secondaryButton,
+                { marginTop: 16, paddingVertical: 12 },
+              ]}
+              disabled={!updatePresentation.canCancel}
               onPress={cancelDownload}
             >
-              <Text style={styles.mainButtonText}>取消下载</Text>
+              <Text style={updatePresentation.canCancel ? styles.mainButtonText : styles.secondaryButtonText}>
+                {updatePresentation.canCancel ? '取消更新' : '正在处理，请勿关闭'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>

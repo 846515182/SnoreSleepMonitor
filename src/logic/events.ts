@@ -24,6 +24,8 @@ export const MIN_SNORE_FRAMES = 4;
 export const MIN_SNORE_RATIO = 0.6;
 /** 呼吸包络的最小起伏（dB，P90-P10）：稳态风扇/空调约 0–2dB，真人打鼾 6dB 以上 */
 export const MIN_SNORE_MOD_DB = 2.5;
+/** 模型连续多帧判为 snoring 时 burst 计数只有 1；明显起伏可独立作为呼吸包络证据 */
+export const MIN_SINGLE_BURST_MOD_DB = 6;
 /** 至少要几个「响—停」回合 */
 export const MIN_SNORE_BURSTS = 2;
 /**
@@ -99,6 +101,8 @@ export interface EpisodeStats {
   modulationDb: number;
   /** 连续鼾声帧的段数（响—停回合数） */
   bursts: number;
+  /** 事件音量包络中有意义的峰谷方向反转次数；老调用方不传时按 0 处理 */
+  envelopeReversals?: number;
 }
 
 export interface ClassifiedEvent {
@@ -124,6 +128,44 @@ export function percentile(values: readonly number[], q: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
+/** 统计包络中的显著峰/谷反转，用来区分周期呼吸起伏和一次性的环境音量变化。 */
+export function countEnvelopeReversals(values: readonly number[], minSwingDb = 3): number {
+  if (values.length < 3) return 0;
+  let direction: -1 | 0 | 1 = 0;
+  let extreme = values[0];
+  let reversals = 0;
+
+  for (let i = 1; i < values.length; i += 1) {
+    const value = values[i];
+    if (direction === 0) {
+      if (value >= extreme + minSwingDb) {
+        direction = 1;
+        extreme = value;
+      } else if (value <= extreme - minSwingDb) {
+        direction = -1;
+        extreme = value;
+      }
+      continue;
+    }
+
+    if (direction === 1) {
+      if (value > extreme) extreme = value;
+      else if (value <= extreme - minSwingDb) {
+        direction = -1;
+        extreme = value;
+        reversals += 1;
+      }
+    } else if (value < extreme) {
+      extreme = value;
+    } else if (value >= extreme + minSwingDb) {
+      direction = 1;
+      extreme = value;
+      reversals += 1;
+    }
+  }
+  return reversals;
+}
+
 /**
  * 事件结束时按帧比例、持续时间、包络起伏归类。
  * @returns 不满足任何类型的最小时长/比例时返回 null（该段声音被丢弃）
@@ -146,9 +188,12 @@ export function classifyFinalEvent(
     snoreRatio >= MIN_SNORE_RATIO &&
     durationMs >= MIN_SNORE_MS;
 
-  // 正常打鼾：跟着呼吸一截一截，音量有明显起伏
+  // 正常打鼾：有多个「响—停」回合；若模型连续判 snoring，要求明显起伏且多次峰谷反转。
   const hasBreathStructure =
-    enoughSnore && stats.modulationDb >= MIN_SNORE_MOD_DB && stats.bursts >= MIN_SNORE_BURSTS;
+    enoughSnore &&
+    stats.modulationDb >= MIN_SNORE_MOD_DB &&
+    (stats.bursts >= MIN_SNORE_BURSTS ||
+      (stats.modulationDb >= MIN_SINGLE_BURST_MOD_DB && (stats.envelopeReversals ?? 0) >= 3));
 
   // 一口气到底的连续鼾：没有回合可数，用「不超过 45 秒 + 高置信度」兜底
   const steadyButConfident =

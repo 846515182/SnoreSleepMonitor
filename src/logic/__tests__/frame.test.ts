@@ -35,14 +35,21 @@ test('鼾声三门槛：top 类别 + 置信度 + 音量', () => {
     ).snore,
     false
   );
-  // 音量太轻：远处电视/雨声
+  // 低于 Android 原生静音门槛，推理结果不应被接收
   assert.equal(
     classifyFrame(
-      { topClass: 'snoring', confidences: { snoring: 0.9, noise: 0.05 }, amplitudeDb: SNORE_MIN_DB - 5 },
+      { topClass: 'snoring', confidences: { snoring: 0.9, noise: 0.05 }, amplitudeDb: SNORE_MIN_DB - 1 },
       TH
     ).snore,
     false
   );
+  // 轻声鼾声仍高于原生 -60dBFS 静音门槛，不能被 JS 再用 -48dBFS 丢掉
+  const softFlags = classifyFrame(
+    { topClass: 'snoring', confidences: { snoring: 0.58, noise: 0.3 }, amplitudeDb: -55 },
+    TH
+  );
+  assert.equal(softFlags.snore, true);
+  assert.equal(softFlags.breath, false, '低音量稳定背景不能单独作为暂停收口证据');
   // top 类别不是 snoring
   assert.equal(
     classifyFrame(

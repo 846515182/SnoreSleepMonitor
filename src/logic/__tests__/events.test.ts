@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   classifyFinalEvent,
   classifyIntensity,
+  countEnvelopeReversals,
   percentile,
   MIN_GRIND_MS,
   MAX_GRIND_MS,
@@ -30,6 +31,11 @@ test('percentile：中位数与边界', () => {
   assert.equal(percentile([3, 1, 2], 0), 1);
   assert.equal(percentile([3, 1, 2], 1), 3);
   assert.equal(percentile([], 0.5), 0);
+});
+
+test('呼吸包络反转：周期峰谷通过，单次音量阶跃不算多个呼吸周期', () => {
+  assert.ok(countEnvelopeReversals([-50, -58, -50, -58, -50, -58, -50]) >= 3);
+  assert.equal(countEnvelopeReversals([-40, -40, -55, -55, -55, -55]), 0);
 });
 
 test('打鼾：>= 4 帧、占比 >= 0.6、>= 5 秒、有呼吸包络', () => {

@@ -7,6 +7,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import Constants from 'expo-constants';
 
+import { parseChecksumHashes } from '../logic/checksum';
+import { getInstallerReturnFeedback, type UpdateStage } from '../logic/updateUi';
 import { formatBytes } from '../utils/format';
 
 const GITHUB_OWNER = '846515182';
@@ -45,6 +47,7 @@ export interface UpdateHandlers {
   onDownloading?: (downloading: boolean) => void;
   onProgress?: (progress: number) => void;
   onStatus?: (status: string) => void;
+  onStage?: (stage: UpdateStage) => void;
 }
 
 export interface InstallOptions {
@@ -193,22 +196,6 @@ export async function cleanAppCache(excludeApkName?: string, protectedUris: stri
   }
 }
 
-function parseChecksumHashes(text: string, apkName: string): string[] {
-  const lines = text.split(/\r?\n/);
-  const forApk: string[] = [];
-  const anyHash: string[] = [];
-  for (const line of lines) {
-    const m = line.trim().match(/^([a-fA-F0-9]{64})(?:\s+\*?(\S+))?/);
-    if (!m) continue;
-    anyHash.push(m[1].toLowerCase());
-    const fileName = m[2];
-    if (fileName && apkName && fileName.endsWith(apkName)) {
-      forApk.push(m[1].toLowerCase());
-    }
-  }
-  return forApk.length > 0 ? forApk : anyHash;
-}
-
 async function sha256OfFile(uri: string): Promise<string | null> {
   if (typeof AudioMeter?.sha256File !== 'function') return null;
   try {
@@ -265,7 +252,7 @@ async function verifyApk(
   }
   const hashes = parseChecksumHashes(text, apkName);
   if (hashes.length === 0) {
-    return { ok: false, reason: 'SHA256SUMS 内容为空或格式无法识别。' };
+    return { ok: false, reason: `SHA256SUMS 未包含当前 APK（${apkName}）的校验摘要，或文件格式无法识别。` };
   }
   const localHash = await sha256OfFile(fileUri);
   if (!localHash) {
@@ -278,11 +265,14 @@ async function verifyApk(
   return { ok: true };
 }
 
-async function promptInstallPermission(): Promise<void> {
-  Alert.alert('需要安装权限', '系统未允许本应用安装 APK，请在设置中开启「允许安装未知来源应用」。', [
-    { text: '取消', style: 'cancel' },
+async function promptInstallFailure(reason: string): Promise<void> {
+  Alert.alert(
+    '无法打开系统安装器',
+    `已下载并校验更新包，但未能打开 Android 系统安装器。\n原因：${reason}\n如果系统提示权限不足，可检查「允许安装未知来源应用」；系统安装界面由 Android 控制。`,
+    [
+    { text: '关闭', style: 'cancel' },
     {
-      text: '去开启',
+      text: '检查安装权限',
       onPress: async () => {
         try {
           if (Platform.OS === 'android' && Platform.Version && Number(Platform.Version) >= 26) {
@@ -297,7 +287,8 @@ async function promptInstallPermission(): Promise<void> {
         }
       },
     },
-  ]);
+    ]
+  );
 }
 
 // 下载任务句柄与代次：取消/重开后，旧任务的回调不能再动 UI 或清掉新任务句柄。
@@ -356,11 +347,16 @@ export async function downloadAndInstallApk(
   const apkName = downloadUrl.split('/').pop() || fileName;
   let stage: 'download' | 'verify' | 'install' = 'download';
   let lastPct = -1;
+  const isCurrentTask = () => activeTaskId === taskId;
 
   try {
+    handlers.onStage?.('preparing');
     await cleanUpdateCache(fileName);
+    if (!isCurrentTask()) return;
     if (cleanOldRecordings) await cleanOldRecordings();
+    if (!isCurrentTask()) return;
 
+    handlers.onStage?.('downloading');
     handlers.onStatus?.(
       expectedSize ? `正在下载… 0% / ${formatBytes(expectedSize)}` : '正在下载…'
     );
@@ -383,6 +379,7 @@ export async function downloadAndInstallApk(
     activeTask = null;
     if (!result) throw new Error('下载失败，请检查网络');
     stage = 'verify';
+    handlers.onStage?.('verifying');
 
     // 1) 大小校验：至少 1MB，并与 GitHub 声明的大小一致（允许 ±1% 误差）
     const fileInfo = await FileSystem.getInfoAsync(result.uri);
@@ -402,6 +399,10 @@ export async function downloadAndInstallApk(
     // 2) 完整性校验：有 SHA256SUMS 时必须匹配；无校验文件/本机无法计算时，必须用户显式确认。
     handlers.onStatus?.('正在校验更新包完整性…');
     const check = await verifyApk(result.uri, fileName, apkName, checksumUrl);
+    if (!isCurrentTask()) {
+      await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+      return;
+    }
     if (!check.ok) {
       const proceed = await confirmUnverifiedInstall(check.reason || '无法校验更新包。');
       if (!proceed) {
@@ -416,18 +417,24 @@ export async function downloadAndInstallApk(
       }
     }
 
-    if (activeTaskId !== taskId) return;
+    if (!isCurrentTask()) return;
+    handlers.onStage?.('cleaning');
     handlers.onStatus?.('下载完成，清理缓存并准备安装…');
     handlers.onProgress?.(1);
 
     // 3) 安装前清理应用自身缓存（保留刚下载的 APK），释放空间并减少旧数据干扰。
     await cleanAppCache(fileName, protectedUris);
+    if (!isCurrentTask()) return;
     await cleanUpdateCache(fileName);
+    if (!isCurrentTask()) return;
 
     // 4) 获取 content:// URI 并启动安装界面
     stage = 'install';
+    handlers.onStage?.('installing');
+    handlers.onStatus?.('正在启动 Android 系统安装器…');
     const contentUri = await FileSystem.getContentUriAsync(result.uri);
-    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+    if (!isCurrentTask()) return;
+    const installerResult = await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
       data: contentUri,
       type: 'application/vnd.android.package-archive',
       flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
@@ -436,6 +443,12 @@ export async function downloadAndInstallApk(
     if (activeTaskId === taskId) {
       inFlight = false;
       handlers.onDownloading?.(false);
+      const feedback = getInstallerReturnFeedback(
+        installerResult.resultCode,
+        IntentLauncher.ResultCode.Canceled
+      );
+      handlers.onStatus?.(feedback.status);
+      Alert.alert(feedback.title, feedback.message);
     }
   } catch (e) {
     if (activeTaskId !== taskId) return;
@@ -445,7 +458,9 @@ export async function downloadAndInstallApk(
     handlers.onProgress?.(0);
     console.warn('下载或安装失败', e);
     if (stage === 'install') {
-      await promptInstallPermission();
+      const reason = e instanceof Error ? e.message : String(e);
+      handlers.onStatus?.('无法打开系统安装器');
+      await promptInstallFailure(reason);
     } else {
       handlers.onStatus?.('更新失败');
       Alert.alert('更新失败', `原因：${e instanceof Error ? e.message : String(e)}`);
