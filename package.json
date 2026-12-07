@@ -22,7 +22,7 @@
     "typescript": "~6.0.3"
   },
   "devDependencies": {
-    "@react-native-community/cli": "^21.0.0",
+    "@react-native-community/cli": "^21.1.1",
     "@react-native/metro-config": "^0.88.1",
     "@types/node": "^26.6.6",
     "@types/react": "~19.3.0"
