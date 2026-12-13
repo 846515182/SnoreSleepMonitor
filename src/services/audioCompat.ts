@@ -151,8 +151,18 @@ export class Recording {
       // 兼容模式靠 metering 驱动音量条与沉默判定，必须开
       isMeteringEnabled: options.isMeteringEnabled ?? true,
     });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
+    try {
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+    } catch (error) {
+      // 录音器已构造但 prepare/record 失败时仍须释放原生麦克风资源。
+      try {
+        await recorder.stop();
+      } catch {
+        // 保留最初的启动错误，清理失败只作尽力处理。
+      }
+      throw error;
+    }
 
     const instance = new Recording(recorder);
     if (onStatus) instance.startPolling(onStatus, intervalMs);
@@ -165,16 +175,22 @@ export class Recording {
       let state: RecorderState | null = null;
       try {
         state = this.recorder.getStatus();
-      } catch {
-        return;
+      } catch (error) {
+        console.warn('读取兼容录音状态失败', error);
       }
-      if (!state) return;
-      onStatus({
-        isRecording: state.isRecording,
-        isDoneRecording: false,
-        metering: typeof state.metering === 'number' ? state.metering : undefined,
-        durationMillis: state.durationMillis ?? 0,
-      });
+      const status: RecordingStatus = state
+        ? {
+            isRecording: state.isRecording,
+            isDoneRecording: false,
+            metering: typeof state.metering === 'number' ? state.metering : undefined,
+            durationMillis: state.durationMillis ?? 0,
+          }
+        : { isRecording: false, isDoneRecording: false, durationMillis: 0 };
+      try {
+        onStatus(status);
+      } catch (error) {
+        console.warn('兼容录音状态回调失败', error);
+      }
     };
     tick();
     this.timer = setInterval(tick, Math.max(100, intervalMs));
