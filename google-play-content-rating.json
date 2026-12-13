@@ -1,0 +1,27 @@
+{
+  "问卷说明": "Google Play 内容分级问卷 (IARC) — 静夜睡眠记录",
+  "适用版本": "v1.10.0+",
+  "答案": {
+    "violence_graphic": "无",
+    "violence_blood": "无",
+    "sexual_content": "无",
+    "nudity": "无",
+    "language_profanity": "无",
+    "substance_use": "无",
+    "gambling": "无",
+    "fear_horror": "无",
+    "user_interaction": "无数据收集，无社交功能，无用户互动",
+    "ads_present": "无广告",
+    "in_app_purchases": "无内购",
+    "target_audience": "全年龄",
+    "data_safety": {
+      "data_collected": "无",
+      "data_shared": "无",
+      "data_sold": "无",
+      "encryption_in_transit": "不适用（无数据传输）",
+      "deletion_request": "用户可卸载应用删除所有本地数据"
+    }
+  },
+  "分级结果": "3+",
+  "备注": "本应用为健康类工具，无暴力/色情/赌博/恐怖内容，无广告，无内购，不收集任何用户数据"
+}
