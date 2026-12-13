@@ -33,6 +33,12 @@ export const DEFAULT_TALK_CONFIDENCE = 0.55;
 /** 翻身/床体噪声阈值：不进设置页（属于记录性事件，过低会把空调摆风也收进来） */
 export const DEFAULT_TURN_CONFIDENCE = 0.4;
 
+/**
+ * 稳态轰鸣的最低合计置信度：低于该值的风扇/空调分不再触发抑制，
+ * 走原来的「噪音兜底」路径，避免把真正的环境声（咳嗽、开关门）也压掉。
+ */
+export const RUMBLE_MIN_CONF = 0.6;
+
 export interface FrameInput {
   /** YAMNet 聚合后的 top 类别：snoring / grinding / talking / apnea / turn / noise */
   topClass: string;
@@ -50,6 +56,11 @@ export interface Thresholds {
   talk: number;
   /** 翻身/床体噪声阈值，默认 DEFAULT_TURN_CONFIDENCE */
   turn?: number;
+  /**
+   * 稳态轰鸣抑制开关（可选，默认开启）。开启时：风扇/空调/嗡嗡/白噪合计分
+   * 压过所有事件类别且没有事件过阈值的帧被整帧丢弃；设为 false 恢复旧行为。
+   */
+  suppressRumble?: boolean;
   /**
    * 自适应音量下限（可选）。不传时使用固定常量，保持旧调用方与测试行为不变；
    * App 会按环境底噪动态传入，避免安静房间漏记、空调房误报。
@@ -115,6 +126,43 @@ export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   const turn =
     frame.topClass === 'turn' && rConf >= turnThreshold && frame.amplitudeDb >= turnMinDb;
 
+  const apneaSound = aConf >= APNEA_SOUND_CONF;
+
+  /**
+   * 稳态轰鸣抑制：风扇/空调/嗡嗡声/白噪这类整夜不停的机器声（原生 rumble 组合计分）。
+   *
+   * 判据：rumble 分压过所有事件类别的分数，且没有任何事件过阈值——这一帧就是
+   * 稳态机器声，整帧丢弃：不记噪音事件、不累计噪音秒数、不点亮声音指示。
+   * 有鼾声/梦话/磨牙/翻身过阈值时绝不抑制（rumble 只是背景）；关掉开关走原来的
+   * 「噪音兜底」路径（风扇声记成环境噪音），行为完全回退。
+   */
+  const rumbleConf = frame.confidences.rumble ?? 0;
+  const rumbleDominates =
+    rumbleConf >= RUMBLE_MIN_CONF &&
+    rumbleConf >= sConf &&
+    rumbleConf >= gConf &&
+    rumbleConf >= tConf &&
+    rumbleConf >= rConf;
+  if (
+    t.suppressRumble !== false &&
+    rumbleDominates &&
+    !snore &&
+    !grind &&
+    !talk &&
+    !turn
+  ) {
+    return {
+      snore: false,
+      grind: false,
+      talk: false,
+      turn: false,
+      noise: false,
+      apneaSound,
+      loud: false,
+      breath: apneaSound,
+    };
+  }
+
   /**
    * 其他声音：既不是鼾声/磨牙/梦话/翻身，但确实有可听音量。
    * 这些声音以前会被直接丢掉；现在统一收进噪音事件，并用 YAMNet 原始类别
@@ -126,7 +174,6 @@ export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   // 原始类别标签对所有可听帧都保留：稳态风扇可能被误判成 snoring，
   // 事件兜底成噪音时仍能用「室内环境声」这类文字标注，而不是只能显示「环境噪音」。
   const soundLabel = loud ? describeYamnetClass(frame.yamnetClass) : undefined;
-  const apneaSound = aConf >= APNEA_SOUND_CONF;
 
   return {
     snore,

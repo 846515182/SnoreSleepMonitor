@@ -220,6 +220,8 @@ function AppInner() {
   const [keepFullRecording, setKeepFullRecording] = useState(false);
   /** 录音降噪：只处理保存的片段（80Hz 高通），识别仍用原始采样 */
   const [denoiseRecording, setDenoiseRecording] = useState(true);
+  /** 稳态轰鸣抑制：风扇/空调这类整夜不停的机器声不再记为噪音事件（默认开启） */
+  const [suppressRumble, setSuppressRumble] = useState(true);
   const [isSnoringNow, setIsSnoringNow] = useState(false);
   /** 实时识别到的声音文字（打鼾/磨牙/梦话/翻身/咳嗽声…），用于界面上「用文字标出来」 */
   const [currentSoundLabel, setCurrentSoundLabel] = useState('');
@@ -358,6 +360,9 @@ function AppInner() {
           }
           if (typeof settings.denoiseRecording === 'boolean' && mounted) {
             setDenoiseRecording(settings.denoiseRecording);
+          }
+          if (typeof settings.suppressRumble === 'boolean' && mounted) {
+            setSuppressRumble(settings.suppressRumble);
           }
         }
       } catch (e) {
@@ -824,6 +829,7 @@ function AppInner() {
         saveRecording,
         keepFullRecording,
         denoiseRecording,
+        suppressRumble,
       });
     } catch (e) {
       console.warn('保存设置失败', e);
@@ -864,6 +870,16 @@ function AppInner() {
       } catch (e) {
         console.warn('切换原生降噪失败', e);
       }
+    }
+  };
+
+  /** 切换「风扇空调轰鸣抑制」：只影响噪音记录，不影响打鼾/梦话/磨牙判定 */
+  const applySuppressRumblePref = async (value: boolean) => {
+    setSuppressRumble(value);
+    try {
+      await updateStoredSettings({ suppressRumble: value });
+    } catch (e) {
+      console.warn('保存轰鸣抑制偏好失败', e);
     }
   };
 
@@ -1214,6 +1230,7 @@ function AppInner() {
           grind: grindThreshold,
           talk: talkThreshold,
           turn: DEFAULT_TURN_CONFIDENCE,
+          suppressRumble,
           ...adaptive,
         }
       );
@@ -2782,6 +2799,25 @@ function AppInner() {
                 ] as Array<{ key: boolean; label: string }>}
                 value={denoiseRecording}
                 onChange={applyDenoisePref}
+                styles={styles}
+              />
+
+              <SettingHeader
+                icon="options-outline"
+                color={T.successText}
+                title="风扇空调轰鸣"
+                styles={styles}
+              />
+              <Text style={styles.settingsDesc}>
+                开启后风扇、空调、嗡嗡声这类整夜不停的稳态轰鸣不再被记成环境噪音，也不点亮声音指示；打鼾、梦话、磨牙、翻身照常记录。关掉则恢复原来的记录方式。
+              </Text>
+              <SegmentControl
+                options={[
+                  { key: true, label: '开' },
+                  { key: false, label: '关' },
+                ] as Array<{ key: boolean; label: string }>}
+                value={suppressRumble}
+                onChange={applySuppressRumblePref}
                 styles={styles}
               />
             </>

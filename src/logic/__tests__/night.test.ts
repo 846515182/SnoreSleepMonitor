@@ -53,7 +53,8 @@ type Scene =
   | 'bedCreak'
   | 'talkShort'
   | 'grindLong'
-  | 'cough';
+  | 'cough'
+  | 'steadyRumble';
 
 /**
  * 单帧内容。
@@ -138,6 +139,14 @@ function frameAt(scene: Scene, i: number): FrameInput {
       return i % 3 === 0
         ? { topClass: 'noise', confidences: { noise: 0.8 }, amplitudeDb: -40, yamnetClass: 'Cough' }
         : { topClass: 'noise', confidences: { noise: 0.55 }, amplitudeDb: -56 };
+    case 'steadyRumble':
+      // 风扇/空调稳态轰鸣：原生 rumble 组合计分 2.0（0.975 秒一帧的各类之和），
+      // 压过被误读成 snoring 的 0.15 —— 抑制开启时整帧丢弃
+      return {
+        topClass: 'snoring',
+        confidences: { rumble: 2.0, snoring: 0.15, noise: 0.1 },
+        amplitudeDb: -30,
+      };
     case 'fan':
       return { topClass: 'noise', confidences: { noise: 0.9, snoring: 0.12 }, amplitudeDb: -40 };
     case 'quiet':
@@ -294,6 +303,26 @@ test('纯安静 + 风扇一整晚：不误报打鼾，风扇声全部记成噪�
   assert.equal(events.filter((e) => e.type === 'snore').length, 0);
   assert.ok(events.filter((e) => e.type === 'noise').length >= 1);
   assert.equal(apneas.length, 0);
+});
+
+test('风扇/空调轰鸣（原生 rumble 组）：开启抑制时不记噪音，关掉恢复原行为', () => {
+  const script: Array<[Scene, number]> = [
+    ['snore', 20],
+    ['steadyRumble', 600],
+    ['quiet', 10],
+  ];
+
+  const on = runNight(buildNight(script));
+  assert.equal(on.events.filter((e) => e.type === 'snore').length, 1, '抑制不能吃掉前面的真鼾声');
+  assert.equal(on.events.filter((e) => e.type === 'noise').length, 0, '稳态轰鸣不应再记成环境噪音');
+  assert.equal(on.apneas.length, 0, '600 秒无呼吸帧超过暂停窗口上限，不应误报暂停');
+
+  const off = runNight(buildNight(script), 15_000, { ...TH, suppressRumble: false });
+  assert.equal(off.events.filter((e) => e.type === 'snore').length, 1);
+  assert.ok(
+    off.events.filter((e) => e.type === 'noise').length >= 1,
+    '关掉开关后轰鸣恢复为环境噪音'
+  );
 });
 
 test('八小时长跑：72 段打鼾全部记到，且没有跨分钟假事件', () => {

@@ -38,9 +38,10 @@ const APNEA = indicesOf('APNEA_INDICES');
 const TALKING = indicesOf('TALKING_INDICES');
 const GRINDING = indicesOf('GRINDING_INDICES');
 const TURN = indicesOf('TURN_INDICES');
+const RUMBLE = indicesOf('RUMBLE_INDICES');
 
 test('索引都落在 YAMNet 的 521 类范围内', () => {
-  for (const idx of [...SNORING, ...APNEA, ...TALKING, ...GRINDING, ...TURN]) {
+  for (const idx of [...SNORING, ...APNEA, ...TALKING, ...GRINDING, ...TURN, ...RUMBLE]) {
     assert.ok(idx >= 0 && idx < 521, `索引 ${idx} 越界`);
   }
 });
@@ -87,11 +88,35 @@ test('磨牙与翻身不共用类别：一次翻身不能同时被两套判据�
   assert.deepEqual(overlap, [], `磨牙与翻身共用了索引 ${overlap.map(labelOf)}`);
 });
 
-test('原生聚合里有 turn，且 noise 把 turn 一起减掉', () => {
+test('轰鸣组只收稳态机器声，不与任何事件类别重叠', () => {
+  const labels = RUMBLE.map(labelOf);
+  for (const expected of [
+    'Mechanical fan',
+    'Air conditioning',
+    'Rumble',
+    'Hum',
+    'White noise',
+    'Pink noise',
+  ]) {
+    assert.ok(labels.some((l) => l.includes(expected)), `轰鸣组应包含 ${expected}，实际 ${labels}`);
+  }
+  const overlap = RUMBLE.filter(
+    (i) =>
+      SNORING.includes(i) ||
+      APNEA.includes(i) ||
+      TALKING.includes(i) ||
+      GRINDING.includes(i) ||
+      TURN.includes(i)
+  );
+  assert.deepEqual(overlap, [], `轰鸣组与事件类别共用了索引 ${overlap.map(labelOf)}`);
+});
+
+test('原生聚合里有 turn / rumble，noise 把它们一起减掉', () => {
   assert.ok(plugin.includes('"turn" to turn'), 'aggregateScores 没输出 turn');
+  assert.ok(plugin.includes('"rumble" to rumble'), 'aggregateScores 没输出 rumble');
   assert.ok(
-    plugin.includes('1.0 - snoring - apnea - talking - grinding - turn'),
-    'noise 没有把 turn 扣掉，各分数加起来会超过 1'
+    plugin.includes('1.0 - snoring - apnea - talking - grinding - turn - rumble'),
+    'noise 没有把 turn/rumble 扣掉，各分数加起来会超过 1'
   );
 });
 

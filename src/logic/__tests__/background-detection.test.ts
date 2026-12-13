@@ -130,7 +130,10 @@ test('原生 new start 复位窗口与 stalled，windowId 最后原子提交', (
   assert.ok(!plugin.includes('latestWindowId += 1'), 'windowId 不能先自增再推理，会撕裂快照');
   const process = plugin.slice(plugin.indexOf('private fun processWindow'), plugin.indexOf('private fun createInputBuffer'));
   assert.ok(process.includes('latestWindowId = windowId'), '推理结果必须和 windowId 一起提交');
-  assert.ok(process.includes('filterKeys { it != "noise" }'), 'noise 残差不应压过事件类别');
+  assert.ok(
+    process.includes('filterKeys { it != "noise" && it != "rumble" }'),
+    'noise/rumble 残差不应压过事件类别'
+  );
 });
 
 test('原生音频线程有会话 token 和异常自清理', () => {

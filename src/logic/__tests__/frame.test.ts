@@ -6,6 +6,7 @@ import {
   DEFAULT_GRIND_CONFIDENCE,
   DEFAULT_SNORE_CONFIDENCE,
   DEFAULT_TALK_CONFIDENCE,
+  RUMBLE_MIN_CONF,
   SNORE_MIN_DB,
   TURN_MIN_DB,
 } from '../frame';
@@ -217,4 +218,54 @@ test('噪音帧用 YAMNet 原始类别生成中文文字标签', () => {
   );
   assert.equal(quietCough.noise, false);
   assert.equal(quietCough.soundLabel, undefined);
+});
+
+test('稳态轰鸣抑制：风扇/空调 rumble 合计分压过一切时整帧丢弃', () => {
+  const rumbleFrame: FrameInput = {
+    topClass: 'snoring',
+    confidences: { rumble: 2.0, snoring: 0.35, noise: 0.05 },
+    amplitudeDb: -40,
+  };
+  const suppressed = classifyFrame(rumbleFrame, TH);
+  assert.equal(suppressed.snore, false, '0.35 本来就低于鼾声阈值');
+  assert.equal(suppressed.grind, false);
+  assert.equal(suppressed.talk, false);
+  assert.equal(suppressed.turn, false);
+  assert.equal(suppressed.noise, false, '轰鸣帧不应再落进环境噪音');
+  assert.equal(suppressed.loud, false, '轰鸣帧不应点亮声音指示');
+  assert.equal(suppressed.breath, false);
+  assert.equal(suppressed.soundLabel, undefined);
+
+  // 关掉开关：恢复旧的噪音兜底路径（风扇声记成环境噪音）
+  const off = classifyFrame(rumbleFrame, { ...TH, suppressRumble: false });
+  assert.equal(off.snore, false);
+  assert.equal(off.noise, true, '关闭抑制后恢复记录环境噪音');
+  assert.equal(off.loud, true);
+
+  // 真鼾声过阈值：rumble 只是背景，绝不能吃掉鼾声
+  const realSnore = classifyFrame(
+    { topClass: 'snoring', confidences: { rumble: 2.0, snoring: 0.8, noise: 0.05 }, amplitudeDb: -35 },
+    TH
+  );
+  assert.equal(realSnore.snore, true, '鼾声过阈值时不能被轰鸣抑制');
+  assert.equal(realSnore.noise, false);
+
+  // rumble 分低于 RUMBLE_MIN_CONF：只是普通环境声，走原路径
+  const weak = classifyFrame(
+    {
+      topClass: 'snoring',
+      confidences: { rumble: RUMBLE_MIN_CONF - 0.01, snoring: 0.35, noise: 0.05 },
+      amplitudeDb: -40,
+    },
+    TH
+  );
+  assert.equal(weak.noise, true, '低于最低合计分的轰鸣不能触发抑制');
+
+  // rumble 压不过当帧过阈值的事件类别：不抑制
+  const notDominant = classifyFrame(
+    { topClass: 'talking', confidences: { rumble: 1.5, talking: 0.6, snoring: 0.1 }, amplitudeDb: -40 },
+    TH
+  );
+  assert.equal(notDominant.talk, true, '梦话过阈值时不能被轰鸣抑制');
+  assert.equal(notDominant.noise, false);
 });
