@@ -46,6 +46,8 @@ export interface AdaptiveThresholds {
   snoreMinDb: number;
   turnMinDb: number;
   noiseMinDb: number;
+  grindMinDb: number;
+  talkMinDb: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -102,5 +104,9 @@ export function adaptiveThresholds(floorDb: number): AdaptiveThresholds {
     snoreMinDb: clamp(floorDb + 8, -62, -32),
     turnMinDb: clamp(floorDb + 4, -60, -35),
     noiseMinDb: clamp(floorDb + 4, -62, -38),
+    // 磨牙与噪音同档，梦话比底噪高 6dB：安静房间能收到轻声梦话，
+    // 空调房/远处电视声则会被抬高后的门槛挡掉。
+    grindMinDb: clamp(floorDb + 4, -62, -38),
+    talkMinDb: clamp(floorDb + 6, -60, -35),
   };
 }

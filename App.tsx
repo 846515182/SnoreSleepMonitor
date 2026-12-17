@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
+  Share,
   useColorScheme,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -51,6 +52,7 @@ import { SoundEventDetector } from './src/logic/detector';
 import { compareVersion } from './src/logic/version';
 import { summarizeSession } from './src/logic/session';
 import { isRecordingExpired } from './src/logic/retention';
+import { buildReportFileName, buildSessionReport } from './src/logic/report';
 import { formatClock, formatDuration, formatTime } from './src/utils/format';
 import {
   getApneaRiskColor,
@@ -115,6 +117,7 @@ const PRIVACY_SUMMARY = [
   '· 应用不收集个人身份信息，不接入广告或统计 SDK。',
   '· 录音文件保存在本机应用私有存储中，3 天后自动清理；你也可以在历史记录里删除单条录音。',
   '· 历史睡眠记录仅保存在本机，卸载应用即随之删除。',
+  '· 你可以主动导出文字报告（只含统计与事件时间轴，不含录音文件），报告由系统分享/文件选择器交给你选择的应用或位置。',
   ...(IS_STORE_BUILD
     ? ['· 本版本不访问网络，也不会下载或安装任何外部应用。']
     : [
@@ -214,7 +217,7 @@ function AppInner() {
   const [grindThreshold, setGrindThreshold] = useState(DEFAULT_GRIND_CONFIDENCE);
   const [talkThreshold, setTalkThreshold] = useState(DEFAULT_TALK_CONFIDENCE);
   const [apneaThreshold, setApneaThreshold] = useState(DEFAULT_APNEA_CONFIDENCE);
-  // 是否录音：默认录完整晚再裁成鼾声片段；关闭后只识别、不写盘
+  // 是否录音：默认录完整晚再裁成有声片段；关闭后只识别、不写盘
   const [saveRecording, setSaveRecording] = useState(true);
   /** 是否连安静的部分也留着（默认只留有声音的片段，省空间也不占隐私） */
   const [keepFullRecording, setKeepFullRecording] = useState(false);
@@ -226,6 +229,7 @@ function AppInner() {
   /** 实时识别到的声音文字（打鼾/磨牙/梦话/翻身/咳嗽声…），用于界面上「用文字标出来」 */
   const [currentSoundLabel, setCurrentSoundLabel] = useState('');
   const [isFallbackMode, setIsFallbackMode] = useState(false); // true = 使用 expo-av 降级，无 AI 模型
+  const [audioStalled, setAudioStalled] = useState(false); // 监测中原生录音停摆：界面上如实提醒
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   // UI 只读派生值：计数与时长都来自 reducer 内的单一聚合状态，不再各存一份
   const sessions = monitorState.sessions;
@@ -503,7 +507,13 @@ function AppInner() {
     const dirs = [
       docPath('recordings'),
       docPath('clips'),
+      // 兼容模式（expo-audio）录音目录：Android 在 document/Audio，
+      // iOS 在 document/ExpoAudio；旧版本可能落在 cache 下，一并扫描。
+      docPath('Audio'),
+      docPath('ExpoAudio'),
       cachePath('recordings'),
+      cachePath('Audio'),
+      cachePath('ExpoAudio'),
       cacheRoot,
     ].filter((dir): dir is string => !!dir);
     const now = Date.now();
@@ -514,9 +524,17 @@ function AppInner() {
         const entries = await FileSystem.readDirectoryAsync(recordingsDir);
         await Promise.all(
           entries.map(async (name) => {
+            // 原生路径写 .wav；兼容模式（expo-audio）写 .m4a，可能落在
+            // document/Audio、document/ExpoAudio、cache/Audio、cache/ExpoAudio 或 cache 根目录。
+            // 只对这几处录音目录按扩展名清理，避免误删缓存里的其他文件。
+            const isCompatibilityDir =
+              recordingsDir === cacheRoot ||
+              recordingsDir === docPath('Audio') ||
+              recordingsDir === docPath('ExpoAudio') ||
+              recordingsDir === cachePath('Audio') ||
+              recordingsDir === cachePath('ExpoAudio');
             const isTarget =
-              name.endsWith('.wav') ||
-              (recordingsDir === cacheRoot && name.endsWith('.m4a'));
+              name.endsWith('.wav') || (isCompatibilityDir && name.endsWith('.m4a'));
             if (!isTarget) return;
             try {
               const fileUri = recordingsDir.endsWith('/') ? `${recordingsDir}${name}` : `${recordingsDir}/${name}`;
@@ -1120,6 +1138,7 @@ function AppInner() {
       lastSnapshotAtRef.current = 0;
       lastWindowIdRef.current = -1;
       audioStalledRef.current = false;
+      setAudioStalled(false);
       lastSnapshotCountRef.current = -1;
       setMaxVolumeDb(-100);
       // 事件表与计数归零交给 reducer，UI 的计数/时长随之派生
@@ -1199,11 +1218,17 @@ function AppInner() {
       const sessionElapsed = now - startTimeRef.current;
       setElapsedSeconds(Math.floor(sessionElapsed / 1000));
 
+      // 停摆标记必须在 windowId 去重之前检查：录音线程死掉后不会再有新帧，
+      // 若放到下面去重之后，心跳 stalled 永远传不到 JS，报告不会标成中断。
+      if (result.stalled === true && !audioStalledRef.current) {
+        audioStalledRef.current = true;
+        setAudioStalled(true);
+      }
+
       // YAMNet 推理窗口 0.975s、轮询 300ms：同一推理结果只计一帧，避免帧统计失真。
       // 原生启动时 windowId 复位为 -1；有效帧必须 >=0，且用 <= 挡住乱序和旧会话迟到帧。
       if (!shouldAcceptNativeFrame(phase, windowId, lastWindowIdRef.current)) return;
       lastWindowIdRef.current = windowId;
-      if (result.stalled === true) audioStalledRef.current = true;
 
       // 只有「新推理帧」才参与底噪/平滑/质量统计：轮询与推送会带来同一 windowId 的重复快照。
       const floor = noiseFloorRef.current.push(metering);
@@ -1289,7 +1314,10 @@ function AppInner() {
     // 原生前台服务异常（startForeground 失败等）由 Kotlin 回传，标记本次录音已中断。
     const errSub = DeviceEventEmitter.addListener('AudioMeterError', (message: string) => {
       console.warn('原生录音服务异常', message);
-      audioStalledRef.current = true;
+      if (!audioStalledRef.current) {
+        audioStalledRef.current = true;
+        setAudioStalled(true);
+      }
     });
     return () => {
       sub.remove();
@@ -1369,6 +1397,14 @@ function AppInner() {
 
     // 原生模块停止
     if (useNativeMeterRef.current && AudioMeter) {
+      // 停之前再看一眼最新快照：手动停止时若录音线程早已停摆，
+      // 这一次检查能把本次会话正确标成中断。读取失败不能阻止真正的停止。
+      try {
+        const latest = await AudioMeter.getLatestResult();
+        if (latest?.stalled === true) audioStalledRef.current = true;
+      } catch (e) {
+        console.warn('停止前读取原生快照失败', e);
+      }
       try {
         uri = (await AudioMeter.stopRecording()) || undefined;
       } catch (e) {
@@ -1895,6 +1931,44 @@ function AppInner() {
     ]);
   };
 
+  /** 导出文字报告：只含统计与事件时间轴，不含录音文件；完全在本机完成 */
+  const exportSessionReport = async (session: SleepSession) => {
+    const report = buildSessionReport(session);
+    const fileName = buildReportFileName(session);
+    const shareText = () => {
+      Share.share({ title: fileName, message: report }).catch((e) => {
+        Alert.alert('分享失败', String(e));
+      });
+    };
+    if (Platform.OS !== 'android') {
+      shareText();
+      return;
+    }
+    Alert.alert('导出文字报告', '报告只包含文字统计与事件时间轴，不包含录音文件。', [
+      { text: '取消', style: 'cancel' },
+      { text: '分享文本', onPress: shareText },
+      {
+        text: '保存到文件',
+        onPress: async () => {
+          try {
+            const permission =
+              await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+            if (!permission.granted) return;
+            const fileUri = await FileSystem.StorageAccessFramework.createFileAsync(
+              permission.directoryUri,
+              fileName.replace(/\.txt$/i, ''),
+              'text/plain'
+            );
+            await FileSystem.StorageAccessFramework.writeAsStringAsync(fileUri, report);
+            Alert.alert('已保存', '报告已保存到你所选的位置。');
+          } catch (e) {
+            Alert.alert('保存失败', String(e));
+          }
+        },
+      },
+    ]);
+  };
+
   const applyThemePref = (pref: ThemePreference) => {
     setThemePref(pref);
     AsyncStorage.setItem(THEME_PREF_KEY, pref).catch((e) => console.warn('保存主题偏好失败', e));
@@ -2011,6 +2085,16 @@ function AppInner() {
           variant="info"
           icon="information-circle-outline"
           message="兼容模式：仅检测音量，不区分鼾声/磨牙等事件。"
+          styles={styles}
+          T={T}
+        />
+      )}
+
+      {isMonitoring && audioStalled && (
+        <InfoBanner
+          variant="warning"
+          icon="alert-circle-outline"
+          message="录音可能已中断：系统可能回收了录音线程。建议停止并保存本次记录，检查麦克风/省电设置后重新开始；本次记录会标记为中断。"
           styles={styles}
           T={T}
         />
@@ -2508,6 +2592,14 @@ function AppInner() {
         </View>
 
         <TouchableOpacity
+          style={styles.secondaryButton}
+          onPress={() => exportSessionReport(selectedSession)}
+        >
+          <Ionicons name="document-text-outline" size={18} color={T.secondaryFg} />
+          <Text style={styles.secondaryButtonText}>导出文字报告</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
           style={styles.deleteButton}
           onPress={() =>
             Alert.alert('确认删除', '删除后无法恢复，录音也将被删除。', [
@@ -2743,8 +2835,8 @@ function AppInner() {
 
           <SettingHeader icon="save-outline" color={T.snoreText} title="保存录音" styles={styles} />
           <Text style={styles.settingsDesc}>
-            默认只保存「打呼噜的片段」：每段前后各留一点上下文，没打呼噜的部分直接丢掉，
-            一晚上通常只有几十 MB。关闭后完全不写入音频，鼾声统计照常，但该晚无法回放。
+            默认只保存「有声音的片段」（鼾声、梦话、磨牙、翻身）：每段前后各留一点上下文，
+            没声音的部分直接丢掉，一晚上通常只有几十 MB。关闭后完全不写入音频，统计照常，但该晚无法回放。
           </Text>
           <SegmentControl
             options={[
@@ -2770,7 +2862,7 @@ function AppInner() {
                 styles={styles}
               />
               <Text style={styles.settingsDesc}>
-                关掉（推荐）只保留有声音的片段（鼾声、梦话、磨牙）；打开会保留从头到尾的整晚 WAV
+                关掉（推荐）只保留有声音的片段（鼾声、梦话、磨牙、翻身）；打开会保留从头到尾的整晚 WAV
                 （约 1GB），连翻身、呼吸、安静的部分都在里面。
               </Text>
               <SegmentControl

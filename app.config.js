@@ -26,6 +26,9 @@ const storeBlockedPermissions = Array.from(
   new Set([
     ...(base.android?.blockedPermissions || []),
     'android.permission.REQUEST_INSTALL_PACKAGES',
+    // 商店版不发起任何网络请求，清单层面也去掉 INTERNET，
+    // 与隐私政策“完全离线”的承诺保持一致。
+    'android.permission.INTERNET',
   ])
 );
 

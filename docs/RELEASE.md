@@ -8,14 +8,17 @@
 
 ## 发布一个版本
 
-版本号必须同步修改 `package.json` 与 `app.json` 两处（`expo.version`）。`build-apk.yml`
-会校验 `tag == v(package.json.version)` 且 `app.json.version == package.json.version`；
+版本号必须同步修改 `package.json`、`app.json`（`expo.version`）与 `package-lock.json`
+（顶层与 `packages[""]` 的 `version`）。`build-apk.yml` 与 `build-store-apk.yml`
+会校验 `tag == v(package.json.version)`、`app.json.version == package.json.version`
+以及 `package-lock.json.version == package.json.version`；
 `versionCode` 由 `app.config.js` 自动推导，无需手改。
 
 ```bash
-# 1. 改版本（例：1.3.0）——两处必须一致
+# 1. 改版本（例：1.3.0）——三处必须一致
 #    package.json -> "version": "1.3.0"
 #    app.json     -> "expo": { "version": "1.3.0", ... }
+#    package-lock.json -> "version" 与 packages[""].version 同步
 
 # 2. 更新 CHANGELOG.md：把待发布小节标题改为 ## vX.Y.Z - YYYY-MM-DD
 

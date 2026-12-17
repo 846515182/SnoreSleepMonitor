@@ -42,6 +42,11 @@ jobs:
             echo "app.json version $APP_VERSION does not match package.json version $VERSION"
             exit 1
           fi
+          LOCK_VERSION=$(node -p "require('./package-lock.json').version")
+          if [ "$LOCK_VERSION" != "$VERSION" ]; then
+            echo "package-lock.json version $LOCK_VERSION does not match package.json version $VERSION"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

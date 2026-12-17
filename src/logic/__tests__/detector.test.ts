@@ -36,10 +36,14 @@ test('单帧误触：flush 也不会生成事件', () => {
   assert.equal(det.flush(), null);
 });
 
-test('3 个呼吸周期（6 帧、约 8.8 秒）起记；2 个周期不够鼾声门槛，但声音要兜底记录', () => {
+test('2 个呼吸周期（4 帧鼾声 + 2 帧换气、约 5.9 秒）起记；1 个周期不够门槛，声音兜底记录', () => {
+  const one = new SoundEventDetector();
+  feedCycles(one, 0, 1);
+  assert.equal(one.flush()?.type, 'noise', '1 个周期只有 2 帧鼾声，不够鼾声门槛，但仍是可听声音');
+
   const two = new SoundEventDetector();
   feedCycles(two, 0, 2);
-  assert.equal(two.flush()?.type, 'noise', '2 个周期只有 3.9 秒，不够鼾声，但仍是可听声音');
+  assert.equal(two.flush()?.type, 'snore', '2 个周期已有 4 帧鼾声，事件时长也应包含最后一帧');
 
   const three = new SoundEventDetector();
   feedCycles(three, 0, 3);

@@ -240,7 +240,7 @@ async function verifyApk(
   fileName: string,
   apkName: string,
   checksumUrl?: string
-): Promise<{ ok: boolean; reason?: string }> {
+): Promise<{ ok: boolean; reason?: string; mismatch?: boolean }> {
   if (!checksumUrl) {
     return { ok: false, reason: '当前 Release 未提供 SHA256SUMS 校验文件。' };
   }
@@ -259,7 +259,11 @@ async function verifyApk(
     return { ok: false, reason: '本机无法计算 APK 的 SHA-256。' };
   }
   if (!hashes.includes(localHash)) {
-    return { ok: false, reason: `SHA-256 不匹配。\n本地：${localHash}` };
+    return {
+      ok: false,
+      mismatch: true,
+      reason: `SHA-256 不匹配。\n本地：${localHash}`,
+    };
   }
   console.warn(`更新包 SHA-256 校验通过：${fileName}`);
   return { ok: true };
@@ -404,6 +408,22 @@ export async function downloadAndInstallApk(
       return;
     }
     if (!check.ok) {
+      // 哈希不匹配说明下载包与 Release 声明不一致，属于篡改/损坏信号，
+      // 必须直接拒绝安装，不能给用户「仍然安装」的绕过入口。
+      if (check.mismatch) {
+        if (activeTaskId === taskId) {
+          inFlight = false;
+          handlers.onDownloading?.(false);
+          handlers.onProgress?.(0);
+          handlers.onStatus?.('更新包校验失败，已拒绝安装');
+        }
+        await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+        Alert.alert(
+          '更新包校验失败',
+          '下载文件的 SHA-256 与 Release 提供的 SHA256SUMS 不一致，可能已损坏或被篡改，已拒绝安装。请重新下载。'
+        );
+        return;
+      }
       const proceed = await confirmUnverifiedInstall(check.reason || '无法校验更新包。');
       if (!proceed) {
         if (activeTaskId === taskId) {

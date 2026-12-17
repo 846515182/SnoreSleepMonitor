@@ -43,6 +43,11 @@ jobs:
             echo "app.json version $APP_VERSION does not match package.json $VERSION"
             exit 1
           fi
+          LOCK_VERSION=$(node -p "require('./package-lock.json').version")
+          if [ "$LOCK_VERSION" != "$VERSION" ]; then
+            echo "package-lock.json version $LOCK_VERSION does not match package.json $VERSION"
+            exit 1
+          fi
           STORE_FLAG=$(node -p "require('./app.config.js').expo.extra.storeBuild")
           if [ "$STORE_FLAG" != "true" ]; then
             echo "STORE_BUILD=1 did not reach app.config.js"
@@ -52,6 +57,10 @@ jobs:
             const p = require('./app.config.js').expo.android.permissions || [];
             if (p.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
               console.error('store build must not request REQUEST_INSTALL_PACKAGES');
+              process.exit(1);
+            }
+            if (p.includes('android.permission.INTERNET')) {
+              console.error('store build must not request INTERNET');
               process.exit(1);
             }
           "
@@ -129,6 +138,10 @@ jobs:
           test -n "$MERGED"
           if grep -q 'REQUEST_INSTALL_PACKAGES' "$MERGED"; then
             echo "商店版合并清单仍包含 REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+          if grep -q 'android.permission.INTERNET' "$MERGED"; then
+            echo "商店版合并清单仍包含 INTERNET，与“完全离线”承诺不符"
             exit 1
           fi
 

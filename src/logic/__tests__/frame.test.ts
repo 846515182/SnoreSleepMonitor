@@ -6,8 +6,10 @@ import {
   DEFAULT_GRIND_CONFIDENCE,
   DEFAULT_SNORE_CONFIDENCE,
   DEFAULT_TALK_CONFIDENCE,
+  GRIND_MIN_DB,
   RUMBLE_MIN_CONF,
   SNORE_MIN_DB,
+  TALK_MIN_DB,
   TURN_MIN_DB,
 } from '../frame';
 import type { FrameInput, Thresholds } from '../frame';
@@ -96,6 +98,47 @@ test('梦话要求 top 为 talking 且过阈值', () => {
     classifyFrame(
       { topClass: 'noise', confidences: { talking: 0.7, noise: 0.8 }, amplitudeDb: -42 },
       TH
+    ).talk,
+    false
+  );
+});
+
+test('磨牙/梦话需要过音量门槛，远处电视和底噪不能误记', () => {
+  // 置信度够、但音量低于门槛：远处电视里的人声不能算梦话
+  assert.equal(
+    classifyFrame(
+      { topClass: 'talking', confidences: { talking: 0.8, noise: 0.1 }, amplitudeDb: TALK_MIN_DB - 5 },
+      TH
+    ).talk,
+    false
+  );
+  assert.equal(
+    classifyFrame(
+      { topClass: 'grinding', confidences: { grinding: 0.7, noise: 0.1 }, amplitudeDb: GRIND_MIN_DB - 5 },
+      TH
+    ).grind,
+    false
+  );
+  // 正常音量仍然能记到
+  assert.equal(
+    classifyFrame(
+      { topClass: 'talking', confidences: { talking: 0.8, noise: 0.1 }, amplitudeDb: TALK_MIN_DB + 5 },
+      TH
+    ).talk,
+    true
+  );
+  assert.equal(
+    classifyFrame(
+      { topClass: 'grinding', confidences: { grinding: 0.7, noise: 0.1 }, amplitudeDb: GRIND_MIN_DB + 5 },
+      TH
+    ).grind,
+    true
+  );
+  // 自适应门槛可以进一步抬高
+  assert.equal(
+    classifyFrame(
+      { topClass: 'talking', confidences: { talking: 0.8 }, amplitudeDb: -40 },
+      { ...TH, talkMinDb: -35 }
     ).talk,
     false
   );

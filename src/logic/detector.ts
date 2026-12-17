@@ -8,7 +8,22 @@
  */
 
 import type { SoundEvent } from '../types';
-import { classifyFinalEvent, GRACE_MS, MAX_NOISE_MS, percentile } from './events';
+import {
+  classifyFinalEvent,
+  countEnvelopeReversals,
+  GRACE_MS,
+  MAX_NOISE_MS,
+  percentile,
+} from './events';
+
+/**
+ * YAMNet 推理窗口长度（毫秒）。
+ *
+ * 帧时间戳记录的是这一帧的「开始」时刻，而一帧音频本身覆盖 0.975 秒。
+ * 事件终点必须包含最后一帧的时长，否则 2 帧梦话会被记成 975ms，
+ * 4 帧鼾声也会被算成 2925ms（真实覆盖 3900ms）。
+ */
+export const FRAME_DURATION_MS = 975;
 
 /**
  * 两帧之间超过这个间隔就认为中间断过（锁屏定时器被暂停、应用被冻结、
@@ -145,7 +160,9 @@ export class SoundEventDetector {
     if (this.draft) {
       const d = this.draft;
       const hasTyped = d.totalFrames - d.noiseFrames > 0;
-      if (t - d.start >= MAX_NOISE_MS) {
+      // 本帧加入后若会超过 1 小时上限，就先把上一段结掉，本帧归入下一段。
+      // 这样事件时长（含最后一帧 0.975s）不会越过上限，否则分类层会整条丢弃。
+      if (t + FRAME_DURATION_MS - d.start > MAX_NOISE_MS) {
         finalized = this.finalize();
       } else if (hasTyped && noise && t - d.lastTypedMs >= GRACE_MS) {
         finalized = this.finalize();
@@ -172,7 +189,8 @@ export class SoundEventDetector {
       };
     }
     const d = this.draft;
-    d.end = t;
+    // 时间戳是帧起点，事件终点要覆盖这一帧的完整时长。
+    d.end = Math.max(d.end, t + FRAME_DURATION_MS);
     d.totalFrames += 1;
     pushDb(d, db);
     if (typed) d.lastTypedMs = t;
@@ -219,6 +237,9 @@ export class SoundEventDetector {
       {
         modulationDb: percentile(d.dbs, 0.9) - percentile(d.dbs, 0.1),
         bursts: d.bursts,
+        // 单 burst 连续鼾声要靠「明显起伏 + 多次峰谷反转」判定；
+        // 以前这里没传，reversals 永远是 0，这条判据实际上从未生效。
+        envelopeReversals: countEnvelopeReversals(d.dbs),
       }
     );
     if (!classified) return null;

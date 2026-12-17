@@ -25,6 +25,7 @@ import {
   type AudioStatus,
   type RecorderState,
 } from 'expo-audio';
+import { Platform } from 'react-native';
 // expo-audio 的公共入口只导出 AudioRecorder 类型，构造实例要走原生模块本身
 import ExpoAudioModule from 'expo-audio/build/AudioModule';
 
@@ -131,6 +132,8 @@ export class Recording {
   private recorder: AudioRecorder;
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
+  /** stop() 后原生对象会 reset/释放，提前记下 URI，getURI 仍能拿到最终文件 */
+  private finalUri: string | null = null;
 
   private constructor(recorder: AudioRecorder) {
     this.recorder = recorder;
@@ -143,14 +146,7 @@ export class Recording {
   ): Promise<{ recording: Recording }> {
     const recorder = new (ExpoAudioModule.AudioRecorder as unknown as new (
       options: Record<string, unknown>
-    ) => AudioRecorder)({
-      extension: options.extension ?? '.m4a',
-      sampleRate: options.sampleRate ?? 44100,
-      numberOfChannels: options.numberOfChannels ?? 1,
-      bitRate: options.bitRate ?? 64000,
-      // 兼容模式靠 metering 驱动音量条与沉默判定，必须开
-      isMeteringEnabled: options.isMeteringEnabled ?? true,
-    });
+    ) => AudioRecorder)(buildNativeRecordingOptions(options));
     try {
       await recorder.prepareToRecordAsync();
       recorder.record();
@@ -161,10 +157,16 @@ export class Recording {
       } catch {
         // 保留最初的启动错误，清理失败只作尽力处理。
       }
+      try {
+        recorder.release();
+      } catch {
+        // 同上
+      }
       throw error;
     }
 
     const instance = new Recording(recorder);
+    instance.finalUri = recorder.uri ?? null;
     if (onStatus) instance.startPolling(onStatus, intervalMs);
     return { recording: instance };
   }
@@ -197,7 +199,7 @@ export class Recording {
   }
 
   getURI(): string | null {
-    return this.recorder.uri ?? null;
+    return this.finalUri ?? this.recorder.uri ?? null;
   }
 
   async stopAndUnloadAsync(): Promise<void> {
@@ -206,20 +208,133 @@ export class Recording {
       clearInterval(this.timer);
       this.timer = null;
     }
+    // 先记 URI：原生 stop() 会 reset 内部状态，释放后属性不再可靠。
+    try {
+      this.finalUri = this.recorder.uri ?? this.finalUri;
+    } catch {
+      // ignore
+    }
     try {
       await this.recorder.stop();
     } catch (e) {
       // 录音机可能已被系统回收（来电/被其他 App 抢占），此时保留已写入的文件即可
       console.warn('停止录音时出错', e);
+    } finally {
+      // 兼容层明确知道录音结束，释放原生 MediaRecorder/AVAudioRecorder 与麦克风。
+      try {
+        this.recorder.release();
+      } catch (e) {
+        console.warn('释放兼容录音器失败', e);
+      }
     }
   }
 }
 
-/** expo-av 的枚举在 expo-audio 里不存在；调用方只是把值塞进选项对象，给等价占位值即可 */
-const AndroidOutputFormat = { DEFAULT: 0, THREE_GPP: 1, MPEG_4: 2, AMR_NB: 3, AMR_WB: 4, AAC_ADTS: 6 };
-const AndroidAudioEncoder = { DEFAULT: 0, AAC: 1, AMR_NB: 2, AMR_WB: 3, HE_AAC: 4 };
+/**
+ * expo-audio 原生 AudioRecorder 构造函数直接接收「已展开的平台选项」，
+ * 不像 useAudioRecorder 那样由 createRecordingOptions 把 android/ios 嵌套对象展开。
+ * 兼容层必须自己展开并补上原生必填字段，否则 Android 的 outputFormat/audioEncoder
+ * 会落到 DEFAULT（MediaRecorder.prepare 常直接失败），iOS 的 audioQuality 缺失也会被拒绝。
+ */
+function buildNativeRecordingOptions(options: RecordingOptions): Record<string, unknown> {
+  const common = {
+    extension: options.extension ?? '.m4a',
+    sampleRate: options.sampleRate ?? 44100,
+    numberOfChannels: options.numberOfChannels ?? 1,
+    bitRate: options.bitRate ?? 64000,
+    // 兼容模式靠 metering 驱动音量条与沉默判定，必须开
+    isMeteringEnabled: options.isMeteringEnabled ?? true,
+  };
+  const nested = (
+    Platform.OS === 'ios' ? options.ios : Platform.OS === 'android' ? options.android : options.web
+  ) as Record<string, unknown> | undefined;
+  const platformOptions = nested && typeof nested === 'object' ? nested : {};
+
+  if (Platform.OS === 'ios') {
+    const ios = platformOptions as {
+      extension?: string;
+      sampleRate?: number;
+      numberOfChannels?: number;
+      bitRate?: number;
+      outputFormat?: string;
+      audioQuality?: number;
+      bitRateStrategy?: number;
+      bitDepthHint?: number;
+      linearPCMBitDepth?: number;
+      linearPCMIsBigEndian?: boolean;
+      linearPCMIsFloat?: boolean;
+      directory?: string;
+      fileName?: string;
+    };
+    return {
+      ...common,
+      extension: options.extension ?? ios.extension ?? common.extension,
+      sampleRate: options.sampleRate ?? ios.sampleRate ?? common.sampleRate,
+      numberOfChannels: options.numberOfChannels ?? ios.numberOfChannels ?? common.numberOfChannels,
+      bitRate: options.bitRate ?? ios.bitRate ?? common.bitRate,
+      directory: ios.directory ?? 'document',
+      ...(ios.fileName ? { fileName: ios.fileName } : {}),
+      outputFormat: ios.outputFormat ?? 'aac ',
+      audioQuality: ios.audioQuality ?? 96,
+      ...(typeof ios.bitRateStrategy === 'number' ? { bitRateStrategy: ios.bitRateStrategy } : {}),
+      ...(typeof ios.bitDepthHint === 'number' ? { bitDepthHint: ios.bitDepthHint } : {}),
+      ...(typeof ios.linearPCMBitDepth === 'number' ? { linearPCMBitDepth: ios.linearPCMBitDepth } : {}),
+      ...(typeof ios.linearPCMIsBigEndian === 'boolean'
+        ? { linearPCMIsBigEndian: ios.linearPCMIsBigEndian }
+        : {}),
+      ...(typeof ios.linearPCMIsFloat === 'boolean' ? { linearPCMIsFloat: ios.linearPCMIsFloat } : {}),
+    };
+  }
+
+  if (Platform.OS === 'android') {
+    const android = platformOptions as {
+      extension?: string;
+      sampleRate?: number;
+      numberOfChannels?: number;
+      bitRate?: number;
+      outputFormat?: string;
+      audioEncoder?: string;
+      maxFileSize?: number;
+      audioSource?: string;
+      directory?: string;
+      fileName?: string;
+    };
+    return {
+      ...common,
+      extension: options.extension ?? android.extension ?? common.extension,
+      sampleRate: options.sampleRate ?? android.sampleRate ?? common.sampleRate,
+      numberOfChannels: options.numberOfChannels ?? android.numberOfChannels ?? common.numberOfChannels,
+      bitRate: options.bitRate ?? android.bitRate ?? common.bitRate,
+      directory: android.directory ?? 'document',
+      ...(android.fileName ? { fileName: android.fileName } : {}),
+      outputFormat: android.outputFormat ?? 'mpeg4',
+      audioEncoder: android.audioEncoder ?? 'aac',
+      ...(typeof android.maxFileSize === 'number' ? { maxFileSize: android.maxFileSize } : {}),
+      ...(android.audioSource ? { audioSource: android.audioSource } : {}),
+    };
+  }
+
+  return { ...common, ...platformOptions };
+}
+
+/** expo-av 的枚举名保留给 App.tsx 使用，值对齐 expo-audio 原生枚举 */
+const AndroidOutputFormat = {
+  DEFAULT: 'default',
+  THREE_GPP: '3gp',
+  MPEG_4: 'mpeg4',
+  AMR_NB: 'amrnb',
+  AMR_WB: 'amrwb',
+  AAC_ADTS: 'aac_adts',
+};
+const AndroidAudioEncoder = {
+  DEFAULT: 'default',
+  AAC: 'aac',
+  AMR_NB: 'amr_nb',
+  AMR_WB: 'amr_wb',
+  HE_AAC: 'he_aac',
+};
 const IOSOutputFormat = { MPEG4AAC: 'aac ', LINEARPCM: 'lpcm' };
-const IOSAudioQuality = { MIN: 0, LOW: 0.25, MEDIUM: 0.5, HIGH: 0.75, MAX: 1 };
+const IOSAudioQuality = { MIN: 0, LOW: 32, MEDIUM: 64, HIGH: 96, MAX: 127 };
 
 export const InterruptionModeIOS = { MixWithOthers: 'mixWithOthers', DoNotMix: 'doNotMix', DuckOthers: 'duckOthers' } as const;
 export const InterruptionModeAndroid = { DuckOthers: 'duckOthers', DoNotMix: 'doNotMix', MixWithOthers: 'mixWithOthers' } as const;

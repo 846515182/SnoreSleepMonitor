@@ -237,7 +237,10 @@ test('模拟一夜：打鼾 3 段 / 梦话 1 段 / 暂停 1 次 / 电视不计�
   assert.ok(snoreSeconds >= 70 && snoreSeconds <= 90, `鼾声总时长应约 78 秒，实际 ${snoreSeconds.toFixed(1)}`);
 
   for (const evt of events) {
-    assert.ok(evt.duration < 60_000, `不应出现横跨数分钟的假事件：${evt.type} ${evt.duration}ms`);
+    assert.ok(
+      evt.duration <= 61_000,
+      `不应出现横跨数分钟的假事件：${evt.type} ${evt.duration}ms`
+    );
     assert.ok(evt.end >= evt.start);
   }
 

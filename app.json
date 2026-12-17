@@ -2,7 +2,7 @@
   "expo": {
     "name": "静夜睡眠记录",
     "slug": "SnoreSleepMonitor",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "splash": {
@@ -46,7 +46,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "睡眠监测需要访问麦克风以录制鼾声和环境音。"
+          "microphonePermission": "睡眠监测需要访问麦克风以录制鼾声和环境音。",
+          "enableBackgroundRecording": true
         }
       ],
       "./plugins/withAudioMeter.js",

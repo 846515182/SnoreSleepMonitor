@@ -52,6 +52,8 @@ test('空调房底噪更高，自适应阈值随之抬高', () => {
   assert.ok(n.snoreMinDb > q.snoreMinDb, '吵的房间必须要求更响的鼾声');
   assert.ok(n.noiseMinDb > q.noiseMinDb, '吵的房间不能把底噪全记成噪音');
   assert.ok(n.turnMinDb > q.turnMinDb);
+  assert.ok(n.grindMinDb > q.grindMinDb, '吵的房间不能把底噪记成磨牙');
+  assert.ok(n.talkMinDb > q.talkMinDb, '吵的房间不能把远处人声记成梦话');
 
   // 典型 -56dB 房间应返回原来的固定阈值，保证既有行为不漂移
   const typical = adaptiveThresholds(-56);

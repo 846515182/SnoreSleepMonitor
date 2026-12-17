@@ -23,6 +23,17 @@ export const TURN_MIN_DB = -55;
  */
 export const NOISE_MIN_DB = -52;
 
+/**
+ * 磨牙 / 梦话的最低音量。
+ *
+ * 这两类以前只卡置信度，不卡音量：远处电视里的人声、房间底噪偶尔拿到
+ * 0.5 以上的 talking/grinding 分，就会被记成整晚梦话/磨牙。
+ * 真人躺在手机旁边磨牙/说梦话，音量通常明显高于房间底噪；
+ * 门槛与鼾声/噪音保持同一量级，并由自适应底噪进一步抬高。
+ */
+export const GRIND_MIN_DB = -52;
+export const TALK_MIN_DB = -50;
+
 /** YAMNet 异常呼吸音（喘息/喘鸣/喷气）置信度：只用于确认一次暂停结束 */
 export const APNEA_SOUND_CONF = 0.45;
 
@@ -68,6 +79,9 @@ export interface Thresholds {
   snoreMinDb?: number;
   turnMinDb?: number;
   noiseMinDb?: number;
+  /** 磨牙 / 梦话自适应音量下限（可选；不传时用固定常量） */
+  grindMinDb?: number;
+  talkMinDb?: number;
 }
 
 export interface FrameFlags {
@@ -105,6 +119,8 @@ export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   const snoreMinDb = t.snoreMinDb ?? SNORE_MIN_DB;
   const turnMinDb = t.turnMinDb ?? TURN_MIN_DB;
   const noiseMinDb = t.noiseMinDb ?? NOISE_MIN_DB;
+  const grindMinDb = t.grindMinDb ?? GRIND_MIN_DB;
+  const talkMinDb = t.talkMinDb ?? TALK_MIN_DB;
 
   const snore =
     frame.topClass === 'snoring' && sConf >= t.snore && frame.amplitudeDb >= snoreMinDb;
@@ -112,10 +128,15 @@ export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
   // 磨牙：置信度必须过用户阈值（此前这个阈值是死的），并且要压过鼾声/梦话；
   // 只有 high-confidence 或 top 类别明确是 grinding 才算，避免翻身、呼吸被算进来。
   const grind =
-    gConf >= t.grind && (frame.topClass === 'grinding' || gConf >= 0.5) && gConf >= sConf && gConf >= tConf;
+    gConf >= t.grind &&
+    (frame.topClass === 'grinding' || gConf >= 0.5) &&
+    gConf >= sConf &&
+    gConf >= tConf &&
+    frame.amplitudeDb >= grindMinDb;
 
-  // 梦话同样要求 top 类别是 talking，避免把电视/环境人声混进梦话统计。
-  const talk = frame.topClass === 'talking' && tConf >= t.talk;
+  // 梦话同样要求 top 类别是 talking，并加音量下限，避免把电视/环境人声混进梦话统计。
+  const talk =
+    frame.topClass === 'talking' && tConf >= t.talk && frame.amplitudeDb >= talkMinDb;
 
   /**
    * 翻身/床体噪声：床垫与床架的吱呀、被褥摩擦（rustle）、身体落床的闷响。
