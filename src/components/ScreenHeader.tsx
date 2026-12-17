@@ -7,16 +7,19 @@ import type { Theme } from '../theme';
 
 interface ScreenHeaderProps {
   title: string;
+  subtitle?: string;
   onBack: () => void;
   T: Theme;
   styles: AppStyles;
 }
 
 /**
- * 二级页面顶栏：固定在内容之上，不再随 ScrollView 滚动。
- * 三个格子（返回 48 / 标题 / 右侧占位 48）保证标题始终居中。
+ * 二级页面顶栏：返回按钮 + 左对齐标题。
+ *
+ * 左对齐比「标题居中 + 两侧占位」更适合长中文标题，也不会在窄屏上把标题挤断；
+ * 顶栏背景与页面底色一致，内容区不再被一条横线切成两半。
  */
-export function ScreenHeader({ title, onBack, T, styles }: ScreenHeaderProps) {
+export function ScreenHeader({ title, subtitle, onBack, T, styles }: ScreenHeaderProps) {
   return (
     <View style={styles.headerBar}>
       <TouchableOpacity
@@ -24,12 +27,21 @@ export function ScreenHeader({ title, onBack, T, styles }: ScreenHeaderProps) {
         onPress={onBack}
         activeOpacity={0.7}
         accessibilityRole="button"
-        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+        accessibilityLabel="返回"
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
       >
-        <Ionicons name="chevron-back" size={26} color={T.primaryText} />
+        <Ionicons name="chevron-back" size={22} color={T.text} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle}>{title}</Text>
-      <View style={styles.headerSide} />
+      <View style={styles.headerTitles}>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
     </View>
   );
 }

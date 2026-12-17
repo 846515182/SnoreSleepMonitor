@@ -18,27 +18,32 @@ interface StatCardProps {
 }
 
 /**
- * 首页 4 张统计格与详情页 4 张计数格的统一实现。
- * 两种变体只差字号与图标尺寸，列宽由父级等分，不再手写 width。
+ * 首页与详情页的统计格统一实现。
+ *
+ * 每一格是一块浅色圆角小卡片（而不是用 1px 线硬切），三列等宽、
+ * 自动换行，窄屏上不会因为固定分隔线把文字挤成两行。
  */
 export function StatCard({ icon, color, value, label, subText, variant, styles }: StatCardProps) {
   if (variant === 'home') {
     return (
-      <View style={styles.statCard}>
-        <View style={[styles.statIconCircle, { backgroundColor: `${color}18` }]}>
-          <Ionicons name={icon} size={16} color={color} />
+      <View style={styles.statTile}>
+        <View style={[styles.statTileIcon, { backgroundColor: `${color}18` }]}>
+          <Ionicons name={icon} size={15} color={color} />
         </View>
-        <Text style={styles.statValue}>{value}</Text>
-        <Text style={styles.statLabel}>{label}</Text>
-        {subText !== undefined && <Text style={styles.statDuration}>{subText}</Text>}
+        <Text style={styles.statTileValue}>{value}</Text>
+        <Text style={styles.statTileLabel}>{label}</Text>
+        {subText ? <Text style={styles.statTileDuration}>{subText}</Text> : null}
       </View>
     );
   }
   return (
     <View style={styles.detailStatCard}>
-      <Ionicons name={icon} size={18} color={color} />
+      <View style={[styles.statTileIcon, { backgroundColor: `${color}18` }]}>
+        <Ionicons name={icon} size={15} color={color} />
+      </View>
       <Text style={styles.detailStatValue}>{value}</Text>
       <Text style={styles.detailStatLabel}>{label}</Text>
+      {subText ? <Text style={styles.statTileDuration}>{subText}</Text> : null}
     </View>
   );
 }

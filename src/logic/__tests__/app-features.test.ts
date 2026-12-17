@@ -75,3 +75,29 @@ test('商店构建在清单层面移除联网与安装权限', () => {
   const workflow = read('.github/workflows/build-store-apk.yml');
   assert.ok(workflow.includes('android.permission.INTERNET'), '商店构建工作流没有校验 INTERNET 权限');
 });
+
+test('界面改版：首页有最近一晚入口，详情返回来源页，停止后直接看报告', () => {
+  const app = read('App.tsx');
+  assert.ok(app.includes('查看完整报告'), '首页缺少最近一晚的入口');
+  assert.ok(app.includes('detailReturnScreenRef'), '详情页返回没有记录来源页');
+  assert.ok(
+    app.includes("detailReturnScreenRef.current = 'home';") &&
+      app.includes("detailReturnScreenRef.current = 'history';"),
+    '首页/历史进入详情没有分别设置返回目标'
+  );
+  assert.ok(
+    app.includes('completedSessionId') && app.includes('const finished = sessionsRef.current.find'),
+    '停止监测后没有跳到本次报告'
+  );
+  assert.ok(app.includes('本次监测还没有记录'), '首页没有空态说明');
+  assert.ok(app.includes("isMonitoring && (\n      <View style={styles.volumeCard}>"), '实时音量待机时仍在占位');
+});
+
+test('界面组件：统计格用独立浅色块，风险标签用专用文字色', () => {
+  const stat = read('src/components/StatCard.tsx');
+  assert.ok(stat.includes('styles.statTile'), '统计格没有改用独立浅色块');
+  const history = read('src/components/HistoryRow.tsx');
+  assert.ok(history.includes('getApneaRiskTextColor'), '历史风险标签仍用填充色当文字色');
+  const labels = read('src/utils/labels.ts');
+  assert.ok(labels.includes('export function getApneaRiskTextColor'), '缺少风险文字色函数');
+});

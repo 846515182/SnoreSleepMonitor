@@ -61,6 +61,23 @@ export function getApneaRiskColor(risk: ApneaRisk, T: Theme): string {
   }
 }
 
+/**
+ * 风险标签在浅色底上使用的文字色。
+ *
+ * getApneaRiskColor 返回的是填充色（白字压在上面的徽标），
+ * 直接拿来当浅底上的文字色时，浅色主题下的黄/绿对比度只有 3–4:1，夜里看不清。
+ */
+export function getApneaRiskTextColor(risk: ApneaRisk, T: Theme): string {
+  switch (risk) {
+    case 'high':
+      return T.dangerText;
+    case 'moderate':
+      return T.warningText;
+    default:
+      return T.successText;
+  }
+}
+
 export function getApneaRiskLabel(risk: ApneaRisk): string {
   switch (risk) {
     case 'high':

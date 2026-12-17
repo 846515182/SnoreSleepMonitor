@@ -17,6 +17,7 @@ import {
   Modal,
   Share,
   useColorScheme,
+  useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -57,6 +58,7 @@ import { formatClock, formatDuration, formatTime } from './src/utils/format';
 import {
   getApneaRiskColor,
   getApneaRiskLabel,
+  getApneaRiskTextColor,
   getAudioQualityColor,
   getAudioQualityLabel,
   getEventColor,
@@ -195,6 +197,8 @@ export default function App() {
 
 function AppInner() {
   const [screen, setScreen] = useState<Screen>('home');
+  /** 详情页是从哪里进来的：返回时回到来源页，而不是永远退回历史记录 */
+  const detailReturnScreenRef = useRef<Screen>('history');
   const [selectedSession, setSelectedSession] = useState<SleepSession | null>(null);
   /** 监测状态机 + 历史列表：reducer 是唯一真相源 */
   const [monitorState, dispatchMonitor] = useReducer(monitorReducer, initialMonitorState);
@@ -258,6 +262,8 @@ function AppInner() {
       monitorState.ongoingMs) /
       1000
   );
+  const hasSessionEvents =
+    snoreCount + grindCount + talkCount + apneaCount + turnCount + noiseCount > 0;
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackPosMs, setPlaybackPosMs] = useState(0); // 当前播放位置（毫秒）
   const [playbackDurMs, setPlaybackDurMs] = useState(0); // 录音总时长（毫秒）
@@ -274,8 +280,10 @@ function AppInner() {
   // （null = 启动加载中，false = 尚未同意，true = 已同意）
   const [privacyAccepted, setPrivacyAccepted] = useState<boolean | null>(null);
   const [themePref, setThemePref] = useState<ThemePreference>('system');
-  const [orbSize, setOrbSize] = useState(184); // 计时圆盘直径：由 timerZone onLayout 自适应
   const [thresholdTab, setThresholdTab] = useState<ThresholdTab>('snore'); // 设置页阈值分段切换
+  // 计时圆盘直径按屏幕宽度推导：onLayout 反馈式取值会在窄屏/字体放大时把圆盘越算越小。
+  const { width: windowWidth } = useWindowDimensions();
+  const orbSize = Math.max(132, Math.min(224, windowWidth - 140));
 
   const colorScheme = useColorScheme();
   const T = resolveTheme(colorScheme, themePref);
@@ -1386,6 +1394,8 @@ function AppInner() {
   const stopMonitoring = async () => {
     // 防重入：只有 monitoring 允许停止；stopping 中的重复点击被状态机忽略，不会双结算
     if (!canStopMonitoring(monitorRef.current.phase)) return;
+    // 停止结算完成后要跳到本次报告。先记住目标，防止用户在结算期间点进历史/设置。
+    let completedSessionId: string | null = null;
     // 先切到 stopping：之后任何迟到帧、任何快照写入都不会再影响这次会话
     sendMonitor({ type: 'stop/begin' });
     if (monitorTimerRef.current) {
@@ -1505,6 +1515,7 @@ function AppInner() {
         0,
         MAX_PERSISTED_SESSIONS
       );
+      completedSessionId = session.id;
       applySessions(nextSessions);
       if (sessionsHydrated) {
         await persistSessions(nextSessions);
@@ -1533,6 +1544,17 @@ function AppInner() {
     setIsSnoringNow(false);
     setElapsedSeconds(0);
     deactivateKeepAwake('monitor').catch(() => {});
+    // 流程闭环：停止后直接进入本次报告，而不是让用户回到空白的首页再自己找。
+    if (completedSessionId && screenRef.current === 'home') {
+      const finished = sessionsRef.current.find((s) => s.id === completedSessionId);
+      if (finished) {
+        detailReturnScreenRef.current = 'home';
+        setSelectedSession(finished);
+        setPlaybackPosMs(0);
+        setPlaybackDurMs(0);
+        setScreen('detail');
+      }
+    }
   };
 
   const deleteSession = async (id: string) => {
@@ -1877,7 +1899,7 @@ function AppInner() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'detail') {
-        setScreen('history');
+        setScreen(detailReturnScreenRef.current);
         return true;
       }
       if (screen === 'history' || screen === 'settings') {
@@ -1979,44 +2001,51 @@ function AppInner() {
 
   /** 首次启动隐私同意页：同意前不进入主界面，也绝不请求任何系统权限 */
   const renderConsent = () => (
-    <ScrollView contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
-      <View style={styles.appBar}>
-        <View style={styles.appIconCircle}>
-          <Ionicons name="moon" size={26} color={T.onAccent} />
+    <SafeAreaView style={styles.container}>
+      <StatusBar style={isDarkTheme ? 'light' : 'dark'} />
+      <ScrollView contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
+        <View style={styles.consentHero}>
+          <View style={styles.consentHeroIcon}>
+            <Ionicons name="moon" size={32} color={T.primaryText} />
+          </View>
+          <Text style={styles.consentTitle}>静夜睡眠记录</Text>
+          <Text style={styles.consentSubtitle}>v{CURRENT_VERSION} · 开始前请先了解隐私说明</Text>
         </View>
-        <View style={styles.heroTitleBlock}>
-          <Text style={styles.title}>欢迎使用睡眠监测</Text>
-          <Text style={styles.subtitle}>v{CURRENT_VERSION} · 开始前请先了解隐私说明</Text>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>你的声音，只留在你的手机里</Text>
+          {PRIVACY_SUMMARY.split('\n')
+            .filter((line) => line.trim().length > 0)
+            .map((line) => (
+              <View key={line} style={styles.consentPoint}>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={18}
+                  color={T.successText}
+                  style={styles.consentPointIcon}
+                />
+                <Text style={styles.consentPointText}>{line.replace(/^·\s*/, '')}</Text>
+              </View>
+            ))}
+          <Text style={styles.disclaimerText}>
+            继续即表示你已阅读并理解上述说明。麦克风权限会在你首次点击「开始睡眠监测」时才申请。
+          </Text>
         </View>
-      </View>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>你的声音，只留在你的手机里</Text>
-        {PRIVACY_SUMMARY.split('\n')
-          .filter((line) => line.trim().length > 0)
-          .map((line) => (
-            <Text key={line} style={styles.consentBullet}>
-              {line}
-            </Text>
-          ))}
-        <Text style={styles.disclaimerText}>
-          继续即表示你已阅读并理解上述说明。麦克风权限会在你首次点击「开始睡眠监测」时才申请。
-        </Text>
-      </View>
+        <TouchableOpacity
+          style={[styles.mainButton, styles.startButton]}
+          onPress={acceptPrivacy}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="checkmark-circle" size={20} color={T.onAccent} />
+          <Text style={styles.mainButtonText}>同意并继续</Text>
+        </TouchableOpacity>
 
-      <TouchableOpacity
-        style={[styles.mainButton, styles.startButton]}
-        onPress={acceptPrivacy}
-        activeOpacity={0.85}
-      >
-        <Ionicons name="checkmark-circle" size={20} color={T.onAccent} />
-        <Text style={styles.mainButtonText}>同意并继续</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity onPress={openPrivacyPolicy} activeOpacity={0.7}>
-        <Text style={styles.consentLink}>查看隐私政策</Text>
-      </TouchableOpacity>
-    </ScrollView>
+        <TouchableOpacity onPress={openPrivacyPolicy} activeOpacity={0.7}>
+          <Text style={styles.consentLink}>查看隐私政策</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
   );
 
   if (!isReady) {
@@ -2039,7 +2068,7 @@ function AppInner() {
       {/* 顶部信息条：应用标识 + 版本 + 更新入口 */}
       <View style={styles.appBar}>
         <View style={styles.appIconCircle}>
-          <Ionicons name="moon" size={22} color={T.onAccent} />
+          <Ionicons name="moon" size={22} color={T.primaryText} />
         </View>
         <View style={styles.heroTitleBlock}>
           <Text style={styles.title}>睡眠监测</Text>
@@ -2057,13 +2086,23 @@ function AppInner() {
         )}
       </View>
 
-      {/* 快捷导航：与标题同一视觉层，48px 触摸高度 */}
+      {/* 快捷导航：两个带文字的入口，比纯图标更好认 */}
       <View style={styles.navRow}>
-        <TouchableOpacity style={styles.navButton} onPress={() => setScreen('history')} activeOpacity={0.85}>
+        <TouchableOpacity
+          style={styles.navButton}
+          onPress={() => setScreen('history')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
           <Ionicons name="time-outline" size={18} color={T.primaryText} />
           <Text style={styles.navButtonText}>历史记录</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.navButton} onPress={() => setScreen('settings')} activeOpacity={0.85}>
+        <TouchableOpacity
+          style={styles.navButton}
+          onPress={() => setScreen('settings')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
           <Ionicons name="settings-outline" size={18} color={T.primaryText} />
           <Text style={styles.navButtonText}>设置</Text>
         </TouchableOpacity>
@@ -2102,27 +2141,38 @@ function AppInner() {
 
       {/* 计时卡：整屏视觉焦点是计时数字，主操作紧贴其下 */}
       <View style={styles.timerCard}>
-        <View
-          style={styles.timerZone}
-          onLayout={(e) => {
-            const h = Math.round(e.nativeEvent.layout.height);
-            const next = Math.max(120, Math.min(176, h - 16));
-            setOrbSize((prev) => (Math.abs(prev - next) > 2 ? next : prev));
-          }}
-        >
-          <View style={[styles.timerOrb, { width: orbSize, height: orbSize, borderRadius: orbSize / 2 }]}>
-            <Ionicons
-              name={isMonitoring ? 'mic' : 'moon'}
-              size={Math.round(orbSize / 6)}
-              color={isMonitoring ? T.danger : T.primaryText}
-            />
-            <Text style={[styles.timerValue, { fontSize: Math.round(orbSize * 0.185) }]}>
-              {formatDuration(elapsedSeconds)}
-            </Text>
-            <View style={styles.timerPill}>
-              <View style={[styles.timerDot, { backgroundColor: isMonitoring ? T.danger : T.textTertiary }]} />
-              <Text style={styles.timerLabel}>{isMonitoring ? '监测中' : '待机'}</Text>
+        <View style={styles.timerZone}>
+          <View
+            style={[
+              styles.timerHalo,
+              {
+                width: orbSize + 28,
+                height: orbSize + 28,
+                borderRadius: (orbSize + 28) / 2,
+              },
+            ]}
+          >
+            <View style={[styles.timerOrb, { width: orbSize, height: orbSize, borderRadius: orbSize / 2 }]}>
+              <Ionicons
+                name={isMonitoring ? 'mic' : 'moon'}
+                size={Math.round(orbSize / 6)}
+                color={isMonitoring ? T.danger : T.primaryText}
+              />
+              <Text
+                style={[styles.timerValue, { fontSize: Math.round(orbSize * 0.19) }]}
+                allowFontScaling={false}
+              >
+                {formatDuration(elapsedSeconds)}
+              </Text>
             </View>
+          </View>
+          <View style={styles.timerStatus}>
+            <View
+              style={[styles.timerStatusDot, { backgroundColor: isMonitoring ? T.danger : T.textTertiary }]}
+            />
+            <Text style={styles.timerStatusText}>
+              {isMonitoring ? '正在记录今晚的声音' : '准备就绪 · 点击下方开始'}
+            </Text>
           </View>
         </View>
 
@@ -2158,6 +2208,22 @@ function AppInner() {
 
       {/* 今晚统计：六类事件分两排三格 */}
       <View style={styles.card}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>本次监测</Text>
+          <Text style={styles.sectionCaption}>
+            {isMonitoring ? '实时更新' : hasSessionEvents ? '本次会话' : '尚未开始'}
+          </Text>
+        </View>
+        {!isMonitoring && !hasSessionEvents ? (
+          <View style={styles.statsEmpty}>
+            <Ionicons name="moon-outline" size={28} color={T.textTertiary} />
+            <Text style={styles.statsEmptyTitle}>本次监测还没有记录</Text>
+            <Text style={styles.statsEmptyText}>
+              点击上方「开始睡眠监测」，鼾声、磨牙、梦话、翻身与环境噪音会实时统计在这里。
+            </Text>
+          </View>
+        ) : (
+        <>
         <View style={styles.statsGrid}>
           <StatCard
             variant="home"
@@ -2168,7 +2234,6 @@ function AppInner() {
             subText={formatDuration(snoreSeconds)}
             styles={styles}
           />
-          <View style={styles.statDivider} />
           <StatCard
             variant="home"
             icon="git-branch"
@@ -2178,7 +2243,6 @@ function AppInner() {
             subText={formatDuration(grindSeconds)}
             styles={styles}
           />
-          <View style={styles.statDivider} />
           <StatCard
             variant="home"
             icon="chatbubble"
@@ -2189,8 +2253,7 @@ function AppInner() {
             styles={styles}
           />
         </View>
-        <View style={styles.statRowDivider} />
-        <View style={styles.statsGrid}>
+        <View style={[styles.statsGrid, styles.statsGridSpaced]}>
           <StatCard
             variant="home"
             icon="swap-horizontal"
@@ -2200,7 +2263,6 @@ function AppInner() {
             subText={formatDuration(turnSeconds)}
             styles={styles}
           />
-          <View style={styles.statDivider} />
           <StatCard
             variant="home"
             icon="pulse"
@@ -2210,7 +2272,6 @@ function AppInner() {
             subText={formatDuration(apneaSeconds)}
             styles={styles}
           />
-          <View style={styles.statDivider} />
           <StatCard
             variant="home"
             icon="volume-medium"
@@ -2221,9 +2282,62 @@ function AppInner() {
             styles={styles}
           />
         </View>
+        </>
+        )}
       </View>
 
-      {/* 实时音量 */}
+      {/* 最近一晚：不进入历史页也能一眼看到上一份报告 */}
+      {sessions.length > 0 &&
+        (() => {
+          const last = sessions[0];
+          return (
+            <View style={styles.recentCard}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>{isMonitoring ? '上一晚' : '最近一晚'}</Text>
+                <Text style={styles.sectionCaption}>{formatTime(last.startTime)}</Text>
+              </View>
+              <View style={styles.recentMain}>
+                <View
+                  style={[
+                    styles.recentScore,
+                    { backgroundColor: getQualityColor(last.qualityScore, T) },
+                  ]}
+                >
+                  <Text style={styles.recentScoreValue}>{last.qualityScore}</Text>
+                  <Text style={styles.recentScoreUnit}>分</Text>
+                </View>
+                <View style={styles.recentInfo}>
+                  <Text style={styles.recentMeta}>
+                    睡眠 {formatDuration(last.durationSeconds)}
+                  </Text>
+                  <Text style={styles.recentMeta}>
+                    打鼾 {last.snoreCount} · 磨牙 {last.grindCount} · 梦话 {last.talkCount}
+                  </Text>
+                  <Text style={styles.recentMeta}>
+                    呼吸暂停风险 {getApneaRiskLabel(last.apneaRisk || 'low')}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.recentButton}
+                activeOpacity={0.85}
+                onPress={() => {
+                  detailReturnScreenRef.current = 'home';
+                  setSelectedSession(last);
+                  setPlaybackPosMs(0);
+                  setPlaybackDurMs(0);
+                  setScreen('detail');
+                }}
+              >
+                <Text style={styles.recentButtonText}>查看完整报告</Text>
+                <Ionicons name="arrow-forward" size={16} color={T.primaryText} />
+              </TouchableOpacity>
+            </View>
+          );
+        })()}
+
+      {/* 实时音量：只在监测中展示；待机时它永远是 -100dB，占一块卡片只会显乱 */}
+      {isMonitoring && (
       <View style={styles.volumeCard}>
         <View style={styles.volumeHeader}>
           <Text style={styles.volumeLabel}>实时音量</Text>
@@ -2253,6 +2367,7 @@ function AppInner() {
           </Text>
         </View>
       </View>
+      )}
     </ScrollView>
   );
 
@@ -2278,6 +2393,7 @@ function AppInner() {
             T={T}
             styles={styles}
             onPress={() => {
+              detailReturnScreenRef.current = 'history';
               setSelectedSession(item);
               setPlaybackPosMs(0);
               setPlaybackDurMs(0);
@@ -2299,16 +2415,49 @@ function AppInner() {
     const clipPlaying = isPlaying && clipIndex >= 0;
     return (
       <View style={styles.flex}>
-        <ScreenHeader title="记录详情" onBack={() => setScreen('history')} T={T} styles={styles} />
+        <ScreenHeader
+          title="记录详情"
+          subtitle={formatTime(selectedSession.startTime)}
+          onBack={() => setScreen(detailReturnScreenRef.current)}
+          T={T}
+          styles={styles}
+        />
         <ScrollView style={styles.flex} contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
-          <View style={styles.detailHeader}>
-            <View style={[styles.detailIconCircle, { backgroundColor: `${T.primary}15` }]}>
-              <Ionicons name="moon-outline" size={24} color={T.primaryText} />
+          <View style={styles.recentMain}>
+            <View
+              style={[
+                styles.recentScore,
+                { backgroundColor: getQualityColor(selectedSession.qualityScore, T) },
+              ]}
+            >
+              <Text style={styles.recentScoreValue}>{selectedSession.qualityScore}</Text>
+              <Text style={styles.recentScoreUnit}>分</Text>
             </View>
-            <View>
-              <Text style={styles.detailTime}>{formatTime(selectedSession.startTime)}</Text>
-              <Text style={styles.detailSubTime}>睡眠时长 {formatDuration(selectedSession.durationSeconds)}</Text>
+            <View style={styles.recentInfo}>
+              <Text style={styles.sectionTitle}>睡眠质量</Text>
+              <Text style={styles.recentMeta}>
+                睡眠时长 {formatDuration(selectedSession.durationSeconds)}
+              </Text>
+              <View style={styles.historyMetaRow}>
+                <View
+                  style={[
+                    styles.riskChip,
+                    { backgroundColor: `${getApneaRiskColor(selectedSession.apneaRisk || 'low', T)}1A` },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.riskChipText,
+                      {
+                        color: getApneaRiskTextColor(selectedSession.apneaRisk || 'low', T),
+                      },
+                    ]}
+                  >
+                    呼吸暂停风险 {getApneaRiskLabel(selectedSession.apneaRisk || 'low')}
+                  </Text>
+                </View>
+              </View>
             </View>
           </View>
 
@@ -2322,23 +2471,19 @@ function AppInner() {
             />
           )}
 
-          {/* 计数格：六类事件，两排三格，上下等宽 */}
+          {/* 计数格：六类事件，两排三格；每格同时给出次数与累计时长，不再重复列一遍时长 */}
           <View style={styles.detailStatsGrid}>
             {(
               [
-                { icon: 'volume-high-outline', color: T.snoreText, value: selectedSession.snoreCount, label: '打鼾' },
-                { icon: 'git-branch-outline', color: T.grindText, value: selectedSession.grindCount, label: '磨牙' },
-                { icon: 'chatbubble-outline', color: T.talkText, value: selectedSession.talkCount, label: '梦话' },
+                { icon: 'volume-high-outline', color: T.snoreText, value: selectedSession.snoreCount, label: '打鼾', subText: formatDuration(selectedSession.totalSnoreSeconds) },
+                { icon: 'git-branch-outline', color: T.grindText, value: selectedSession.grindCount, label: '磨牙', subText: formatDuration(selectedSession.totalGrindSeconds) },
+                { icon: 'chatbubble-outline', color: T.talkText, value: selectedSession.talkCount, label: '梦话', subText: formatDuration(selectedSession.totalTalkSeconds) },
               ] as const
-            ).map((item, idx) => (
-              <React.Fragment key={item.label}>
-                {idx > 0 && <View style={styles.statDivider} />}
-                <StatCard variant="detail" styles={styles} {...item} />
-              </React.Fragment>
+            ).map((item) => (
+              <StatCard key={item.label} variant="detail" styles={styles} {...item} />
             ))}
           </View>
-          <View style={styles.statRowDivider} />
-          <View style={styles.detailStatsGrid}>
+          <View style={[styles.detailStatsGrid, styles.statsGridSpaced]}>
             <StatCard
               variant="detail"
               styles={styles}
@@ -2346,8 +2491,8 @@ function AppInner() {
               color={T.turnText}
               value={selectedSession.turnCount ?? 0}
               label="翻身"
+              subText={formatDuration(selectedSession.totalTurnSeconds ?? 0)}
             />
-            <View style={styles.statDivider} />
             <StatCard
               variant="detail"
               styles={styles}
@@ -2355,8 +2500,8 @@ function AppInner() {
               color={T.apneaText}
               value={selectedSession.apneaCount}
               label="呼吸暂停"
+              subText={formatDuration(selectedSession.totalApneaSeconds)}
             />
-            <View style={styles.statDivider} />
             <StatCard
               variant="detail"
               styles={styles}
@@ -2364,26 +2509,12 @@ function AppInner() {
               color={T.noiseText}
               value={selectedSession.noiseCount ?? 0}
               label="环境噪音"
+              subText={formatDuration(selectedSession.totalNoiseSeconds ?? 0)}
             />
           </View>
 
-          <View style={styles.badgePair}>
-            <View style={[styles.qualityBadgeLarge, { backgroundColor: getQualityColor(selectedSession.qualityScore, T) }]}>
-              <Text style={styles.qualityTextLarge}>睡眠质量 {selectedSession.qualityScore} 分</Text>
-            </View>
-            <View style={[styles.qualityBadgeLarge, { backgroundColor: getApneaRiskColor(selectedSession.apneaRisk || 'low', T) }]}>
-              <Text style={styles.qualityTextLarge}>呼吸暂停风险 {getApneaRiskLabel(selectedSession.apneaRisk || 'low')}</Text>
-            </View>
-          </View>
-
-          {/* 时长与事件总数为次要信息，改用行式列表，弱于上方计数格 */}
+          {/* 次要指标：录音质量与事件总数（各事件时长已在计数格内） */}
           <View style={styles.metricList}>
-            <MetricRow icon="volume-medium-outline" color={T.snoreText} label="鼾声时长" value={formatDuration(selectedSession.totalSnoreSeconds)} styles={styles} />
-            <MetricRow icon="git-branch-outline" color={T.grindText} label="磨牙时长" value={formatDuration(selectedSession.totalGrindSeconds)} styles={styles} />
-            <MetricRow icon="chatbubble-outline" color={T.talkText} label="梦话时长" value={formatDuration(selectedSession.totalTalkSeconds)} styles={styles} />
-            <MetricRow icon="pulse-outline" color={T.apneaText} label="呼吸暂停时长" value={formatDuration(selectedSession.totalApneaSeconds)} styles={styles} />
-            <MetricRow icon="swap-horizontal-outline" color={T.turnText} label="翻身时长" value={formatDuration(selectedSession.totalTurnSeconds ?? 0)} styles={styles} />
-            <MetricRow icon="volume-medium-outline" color={T.noiseText} label="环境噪音时长" value={formatDuration(selectedSession.totalNoiseSeconds ?? 0)} styles={styles} />
             <MetricRow
               icon="mic-outline"
               color={getAudioQualityColor(selectedSession.audioQuality?.level, T)}
@@ -2405,15 +2536,6 @@ function AppInner() {
               录音质量提示：{selectedSession.audioQuality.issues.join('；')}。
             </Text>
           )}
-
-          <Text style={styles.disclaimerText}>
-            翻身以及咳嗽、喷嚏、说话、开关门、家电、交通等环境噪音都会逐条记录并标注识别到的声音，只做记录与回放，不计入睡眠质量评分。
-          </Text>
-
-          <Text style={styles.disclaimerText}>
-            呼吸暂停筛查基于连续无声时长估算，仅供参考，不构成医疗诊断；如有疑虑请就医进行专业睡眠监测（多导睡眠图）。
-          </Text>
-
         </View>
 
         {selectedSession.intensityBreakdown && selectedSession.snoreCount > 0 && (
@@ -2423,15 +2545,15 @@ function AppInner() {
               <Text style={styles.sectionTitle}>鼾声强度分布</Text>
             </View>
             <View style={styles.intensityRow}>
-              <View style={[styles.intensityBlock, { backgroundColor: `${T.success}20` }]}>
+              <View style={[styles.intensityBlock, { backgroundColor: `${T.success}14` }]}>
                 <Text style={[styles.detailStatValue, { color: T.successText }]}>{selectedSession.intensityBreakdown.mild}</Text>
                 <Text style={styles.detailStatLabel}>轻度</Text>
               </View>
-              <View style={[styles.intensityBlock, { backgroundColor: `${T.warning}20` }]}>
+              <View style={[styles.intensityBlock, { backgroundColor: `${T.warning}14` }]}>
                 <Text style={[styles.detailStatValue, { color: T.warningText }]}>{selectedSession.intensityBreakdown.moderate}</Text>
                 <Text style={styles.detailStatLabel}>中度</Text>
               </View>
-              <View style={[styles.intensityBlock, { backgroundColor: `${T.danger}20` }]}>
+              <View style={[styles.intensityBlock, { backgroundColor: `${T.danger}14` }]}>
                 <Text style={[styles.detailStatValue, { color: T.dangerText }]}>{selectedSession.intensityBreakdown.severe}</Text>
                 <Text style={styles.detailStatLabel}>重度</Text>
               </View>
@@ -2555,8 +2677,7 @@ function AppInner() {
                     key={idx}
                     style={[
                       styles.eventRow,
-                      { borderLeftColor: getEventColor(evt.type, T) },
-                      isCurrent ? { backgroundColor: `${T.primary}12` } : {},
+                      isCurrent ? { backgroundColor: `${T.primary}14` } : {},
                     ]}
                     onPress={() => selectedSession.recordingUri && seekToEvent(evt)}
                     disabled={!selectedSession.recordingUri}
@@ -2616,8 +2737,8 @@ function AppInner() {
             ])
           }
         >
-          <Ionicons name="trash-outline" size={18} color={T.onAccent} />
-          <Text style={styles.mainButtonText}>删除此记录</Text>
+          <Ionicons name="trash-outline" size={18} color={T.dangerText} />
+          <Text style={styles.deleteButtonText}>删除此记录</Text>
         </TouchableOpacity>
         </ScrollView>
       </View>
@@ -2666,272 +2787,308 @@ function AppInner() {
 
   const renderSettings = () => (
     <View style={styles.flex}>
-      <ScreenHeader title="设置" onBack={() => setScreen('home')} T={T} styles={styles} />
-      <ScrollView style={styles.flex} contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
-      <View style={styles.card}>
-        <View style={styles.settingSection}>
-          <SettingHeader icon="options-outline" color={activeColor} title="检测阈值" styles={styles} />
-
-          {/* 四类阈值集成：分段切换，只渲染当前类别的说明与滑条 */}
-          <SegmentControl
-            options={THRESHOLD_TABS}
-            value={thresholdTab}
-            onChange={setThresholdTab}
+      <ScreenHeader
+        title="设置"
+        subtitle="偏好只保存在本机"
+        onBack={() => setScreen('home')}
+        T={T}
+        styles={styles}
+      />
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.page}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* 一、检测阈值：最常调整的一项放最上面 */}
+        <View style={styles.card}>
+          <SettingSection
+            icon="options-outline"
+            color={activeColor}
+            title="检测阈值"
+            description={activeTab.desc}
             styles={styles}
-            activeColor={activeColor}
-          />
-
-          <Text style={styles.settingsDesc}>{activeTab.desc}</Text>
-          <Text style={styles.thresholdValue}>{activeDisplay}</Text>
-          <View style={styles.sliderRow}>
-            <TouchableOpacity
-              style={[styles.adjustButton, { backgroundColor: `${activeColor}20` }]}
-              onPress={() => adjustThreshold(-0.05)}
-            >
-              <Text style={[styles.adjustButtonText, { color: activeColor }]}>-</Text>
-            </TouchableOpacity>
-            <View style={styles.thresholdTrack}>
-              <View
-                style={[
-                  styles.thresholdFill,
-                  { width: `${((activeValue - 0.1) / 0.8) * 100}%`, backgroundColor: activeColor },
-                ]}
-              />
-            </View>
-            <TouchableOpacity
-              style={[styles.adjustButton, { backgroundColor: `${activeColor}20` }]}
-              onPress={() => adjustThreshold(0.05)}
-            >
-              <Text style={[styles.adjustButtonText, { color: activeColor }]}>+</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <TouchableOpacity
-          style={styles.secondaryButton}
-          onPress={() => {
-            setSnoreThreshold(DEFAULT_SNORE_CONFIDENCE);
-            setGrindThreshold(DEFAULT_GRIND_CONFIDENCE);
-            setTalkThreshold(DEFAULT_TALK_CONFIDENCE);
-            setApneaThreshold(DEFAULT_APNEA_CONFIDENCE);
-            saveSettings(
-              DEFAULT_SNORE_CONFIDENCE,
-              DEFAULT_GRIND_CONFIDENCE,
-              DEFAULT_TALK_CONFIDENCE,
-              DEFAULT_APNEA_CONFIDENCE
-            );
-          }}
-        >
-          <Ionicons name="refresh-outline" size={16} color={T.secondaryFg} />
-          <Text style={styles.secondaryButtonText}>恢复默认</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 通用设置：原先四张独立卡片合并为一张，分隔线分区，按钮紧凑化 */}
-      <View style={styles.card}>
-        {!IS_STORE_BUILD && (
-        <>
-        <View style={styles.settingSection}>
-          <SettingHeader icon="cloud-download-outline" color={T.primaryText} title="应用更新" styles={styles} />
-          <View style={styles.versionRow}>
-            <Text style={styles.settingsDesc}>当前版本 {CURRENT_VERSION}</Text>
-            {updateCheckState === 'available' && latestRelease && (
-              <View style={styles.newVersionBadge}>
-                <Text style={styles.newVersionBadgeText}>可更新至 {latestRelease.version}</Text>
+          >
+            <SegmentControl
+              options={THRESHOLD_TABS}
+              value={thresholdTab}
+              onChange={setThresholdTab}
+              styles={styles}
+              activeColor={activeColor}
+            />
+            <View style={styles.thresholdPanel}>
+              <Text style={[styles.thresholdValue, { color: activeColor }]}>{activeDisplay}</Text>
+              <Text style={styles.settingsDesc}>
+                {thresholdTab === 'apnea'
+                  ? '无声达到该时长、随后由呼吸声收口才记一次疑似暂停'
+                  : '数值越高越严格，越不容易误记，也可能漏记轻声事件'}
+              </Text>
+              <View style={styles.sliderRow}>
+                <TouchableOpacity
+                  style={[styles.adjustButton, { backgroundColor: `${activeColor}20` }]}
+                  onPress={() => adjustThreshold(-0.05)}
+                  accessibilityRole="button"
+                  accessibilityLabel="降低阈值"
+                >
+                  <Text style={[styles.adjustButtonText, { color: activeColor }]}>-</Text>
+                </TouchableOpacity>
+                <View style={styles.thresholdTrack}>
+                  <View
+                    style={[
+                      styles.thresholdFill,
+                      { width: `${((activeValue - 0.1) / 0.8) * 100}%`, backgroundColor: activeColor },
+                    ]}
+                  />
+                </View>
+                <TouchableOpacity
+                  style={[styles.adjustButton, { backgroundColor: `${activeColor}20` }]}
+                  onPress={() => adjustThreshold(0.05)}
+                  accessibilityRole="button"
+                  accessibilityLabel="提高阈值"
+                >
+                  <Text style={[styles.adjustButtonText, { color: activeColor }]}>+</Text>
+                </TouchableOpacity>
               </View>
-            )}
-          </View>
-          {updateCheckState === 'available' && latestRelease && (
-            <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: T.primary }]}
-              onPress={() => startApkInstall(latestRelease)}
-            >
-              <Ionicons name="download-outline" size={16} color={T.onAccent} />
-              <Text style={styles.actionButtonText}>下载最新版本 APK</Text>
-            </TouchableOpacity>
-          )}
+            </View>
+          </SettingSection>
           <TouchableOpacity
-            style={[
-              styles.actionButton,
-              updateCheckState === 'checking' && { opacity: 0.6 },
-              { backgroundColor: T.primary },
-            ]}
-            onPress={() => checkUpdate(true)}
-            disabled={updateCheckState === 'checking'}
-          >
-            <Ionicons name="refresh-outline" size={16} color={T.onAccent} />
-            <Text style={styles.actionButtonText}>
-              {updateCheckState === 'checking' ? '检查中…' : '检查更新'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.divider} />
-        </>
-        )}
-
-        <SettingSection
-          icon="color-palette-outline"
-          color={T.primaryText}
-          title="外观主题"
-          description="夜间建议使用深色，设置立即生效并只保存在本机。"
-          styles={styles}
-        >
-          <SegmentControl
-            options={[
-              { key: 'system', label: '跟随系统' },
-              { key: 'light', label: '浅色' },
-              { key: 'dark', label: '深色' },
-            ] as Array<{ key: ThemePreference; label: string }>}
-            value={themePref}
-            onChange={applyThemePref}
-            styles={styles}
-          />
-        </SettingSection>
-
-        <View style={styles.divider} />
-
-        <SettingSection
-          icon="lock-closed-outline"
-          color={T.successText}
-          title="隐私与数据"
-          description="录音与识别全在本机完成，不上传数据；录音保留 3 天自动清理，历史记录仅存于本机。"
-          styles={styles}
-        >
-          <TouchableOpacity
-            style={[styles.actionButton, { backgroundColor: T.primary }]}
-            onPress={openPrivacyPolicy}
-          >
-            <Ionicons name="document-text-outline" size={16} color={T.onAccent} />
-            <Text style={styles.actionButtonText}>查看隐私政策</Text>
-          </TouchableOpacity>
-        </SettingSection>
-
-        <View style={styles.divider} />
-
-        <SettingSection
-          icon="battery-charging-outline"
-          color={T.dangerText}
-          title="后台运行"
-          description="息屏后持续录音需允许后台运行，部分品牌（小米 / 华为 / OPPO / vivo）还需在省电策略中关闭限制。"
-          styles={styles}
-        >
-          <TouchableOpacity
-            style={[styles.actionButton, { backgroundColor: T.danger }]}
-            onPress={openBatterySettings}
-          >
-            <Ionicons name="shield-checkmark-outline" size={16} color={T.onAccent} />
-            <Text style={styles.actionButtonText}>去设置后台权限</Text>
-          </TouchableOpacity>
-        </SettingSection>
-
-        <View style={styles.divider} />
-
-        <View style={styles.settingSection}>
-          <SettingHeader icon="trash-outline" color={T.warningText} title="存储空间" styles={styles} />
-          <Text style={styles.settingsDesc}>
-            清理过期录音和缓存，释放空间（历史记录不会被删除）。
-          </Text>
-
-          <SettingHeader icon="save-outline" color={T.snoreText} title="保存录音" styles={styles} />
-          <Text style={styles.settingsDesc}>
-            默认只保存「有声音的片段」（鼾声、梦话、磨牙、翻身）：每段前后各留一点上下文，
-            没声音的部分直接丢掉，一晚上通常只有几十 MB。关闭后完全不写入音频，统计照常，但该晚无法回放。
-          </Text>
-          <SegmentControl
-            options={[
-              { key: true, label: '保存' },
-              { key: false, label: '不保存' },
-            ] as Array<{ key: boolean; label: string }>}
-            value={saveRecording}
-            onChange={applySaveRecordingPref}
-            styles={styles}
-          />
-          {isMonitoring && (
-            <Text style={styles.settingsDesc}>
-              正在监测：切换「保存录音」会在下次监测生效，本次录音仍按开始时的设置保存。
-            </Text>
-          )}
-
-          {saveRecording && (
-            <>
-              <SettingHeader
-                icon="albums-outline"
-                color={T.textSecondary}
-                title="保留整晚原始录音"
-                styles={styles}
-              />
-              <Text style={styles.settingsDesc}>
-                关掉（推荐）只保留有声音的片段（鼾声、梦话、磨牙、翻身）；打开会保留从头到尾的整晚 WAV
-                （约 1GB），连翻身、呼吸、安静的部分都在里面。
-              </Text>
-              <SegmentControl
-                options={[
-                  { key: false, label: '只留有声片段' },
-                  { key: true, label: '留整晚' },
-                ] as Array<{ key: boolean; label: string }>}
-                value={keepFullRecording}
-                onChange={applyKeepFullPref}
-                styles={styles}
-              />
-
-              <SettingHeader
-                icon="options-outline"
-                color={T.successText}
-                title="录音降噪"
-                styles={styles}
-              />
-              <Text style={styles.settingsDesc}>
-                开启后保存的片段会做 80Hz 高通滤波，压掉风扇、空调的低频隆隆声（20Hz 约降 24dB、50Hz 约降 9dB）；识别仍用原始麦克风数据，不会因为降噪漏记轻声鼾。
-              </Text>
-              <SegmentControl
-                options={[
-                  { key: true, label: '开' },
-                  { key: false, label: '关' },
-                ] as Array<{ key: boolean; label: string }>}
-                value={denoiseRecording}
-                onChange={applyDenoisePref}
-                styles={styles}
-              />
-
-              <SettingHeader
-                icon="options-outline"
-                color={T.successText}
-                title="风扇空调轰鸣"
-                styles={styles}
-              />
-              <Text style={styles.settingsDesc}>
-                开启后风扇、空调、嗡嗡声这类整夜不停的稳态轰鸣不再被记成环境噪音，也不点亮声音指示；打鼾、梦话、磨牙、翻身照常记录。关掉则恢复原来的记录方式。
-              </Text>
-              <SegmentControl
-                options={[
-                  { key: true, label: '开' },
-                  { key: false, label: '关' },
-                ] as Array<{ key: boolean; label: string }>}
-                value={suppressRumble}
-                onChange={applySuppressRumblePref}
-                styles={styles}
-              />
-            </>
-          )}
-
-          <TouchableOpacity
-            style={[styles.actionButton, { backgroundColor: T.warning }]}
-            onPress={async () => {
-              try {
-                await cleanOldRecordings();
-                await cleanAppCache(undefined, collectProtectedUris());
-                Alert.alert('清理完成', '已清理过期录音和应用缓存。');
-              } catch (e) {
-                Alert.alert('清理失败', String(e));
-              }
+            style={styles.secondaryButton}
+            onPress={() => {
+              setSnoreThreshold(DEFAULT_SNORE_CONFIDENCE);
+              setGrindThreshold(DEFAULT_GRIND_CONFIDENCE);
+              setTalkThreshold(DEFAULT_TALK_CONFIDENCE);
+              setApneaThreshold(DEFAULT_APNEA_CONFIDENCE);
+              saveSettings(
+                DEFAULT_SNORE_CONFIDENCE,
+                DEFAULT_GRIND_CONFIDENCE,
+                DEFAULT_TALK_CONFIDENCE,
+                DEFAULT_APNEA_CONFIDENCE
+              );
             }}
           >
-            <Ionicons name="sparkles-outline" size={16} color={T.onAccent} />
-            <Text style={styles.actionButtonText}>清理缓存</Text>
+            <Ionicons name="refresh-outline" size={16} color={T.secondaryFg} />
+            <Text style={styles.secondaryButtonText}>恢复默认</Text>
           </TouchableOpacity>
         </View>
-      </View>
+
+        {/* 二、录音：保存策略与降噪，一张卡片里按「是否保存」自然展开 */}
+        <View style={styles.card}>
+          <SettingSection
+            icon="mic-outline"
+            color={T.snoreText}
+            title="录音与存储"
+            description="默认只保存有声音的片段：每段前后留一点上下文，安静的部分不落盘。关闭后只识别、不写音频。"
+            styles={styles}
+          >
+            <SegmentControl
+              options={[
+                { key: true, label: '保存录音' },
+                { key: false, label: '不保存' },
+              ] as Array<{ key: boolean; label: string }>}
+              value={saveRecording}
+              onChange={applySaveRecordingPref}
+              styles={styles}
+            />
+            {isMonitoring && (
+              <Text style={styles.settingsDesc}>
+                正在监测：切换会在下次监测生效，本次仍按开始时的设置保存。
+              </Text>
+            )}
+
+            {saveRecording && (
+              <>
+                <SettingHeader
+                  icon="albums-outline"
+                  color={T.textSecondary}
+                  title="保留整晚原始录音"
+                  marginTop={8}
+                  styles={styles}
+                />
+                <Text style={styles.settingsDesc}>
+                  关掉（推荐）只保留有声音的片段（鼾声、梦话、磨牙、翻身）；打开会保留整晚 WAV（约 1GB）。
+                </Text>
+                <SegmentControl
+                  options={[
+                    { key: false, label: '只留有声片段' },
+                    { key: true, label: '留整晚' },
+                  ] as Array<{ key: boolean; label: string }>}
+                  value={keepFullRecording}
+                  onChange={applyKeepFullPref}
+                  styles={styles}
+                />
+
+                <SettingHeader
+                  icon="options-outline"
+                  color={T.successText}
+                  title="录音降噪"
+                  marginTop={8}
+                  styles={styles}
+                />
+                <Text style={styles.settingsDesc}>
+                  开启后保存的片段做 80Hz 高通滤波，压掉风扇、空调的低频隆隆声；识别仍用原始麦克风数据，不会因为降噪漏记轻声鼾。
+                </Text>
+                <SegmentControl
+                  options={[
+                    { key: true, label: '开' },
+                    { key: false, label: '关' },
+                  ] as Array<{ key: boolean; label: string }>}
+                  value={denoiseRecording}
+                  onChange={applyDenoisePref}
+                  styles={styles}
+                />
+
+                <SettingHeader
+                  icon="options-outline"
+                  color={T.successText}
+                  title="风扇空调轰鸣"
+                  marginTop={8}
+                  styles={styles}
+                />
+                <Text style={styles.settingsDesc}>
+                  开启后风扇、空调、嗡嗡声这类稳态轰鸣不再记成环境噪音；打鼾、梦话、磨牙、翻身照常记录。
+                </Text>
+                <SegmentControl
+                  options={[
+                    { key: true, label: '开' },
+                    { key: false, label: '关' },
+                  ] as Array<{ key: boolean; label: string }>}
+                  value={suppressRumble}
+                  onChange={applySuppressRumblePref}
+                  styles={styles}
+                />
+              </>
+            )}
+          </SettingSection>
+
+          <View style={styles.divider} />
+
+          <SettingSection
+            icon="trash-outline"
+            color={T.warningText}
+            title="存储空间"
+            description="清理过期录音和缓存，释放空间（历史记录不会被删除）。"
+            styles={styles}
+          >
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: T.warning }]}
+              onPress={async () => {
+                try {
+                  await cleanOldRecordings();
+                  await cleanAppCache(undefined, collectProtectedUris());
+                  Alert.alert('清理完成', '已清理过期录音和应用缓存。');
+                } catch (e) {
+                  Alert.alert('清理失败', String(e));
+                }
+              }}
+            >
+              <Ionicons name="sparkles-outline" size={16} color={T.onAccent} />
+              <Text style={styles.actionButtonText}>清理缓存</Text>
+            </TouchableOpacity>
+          </SettingSection>
+        </View>
+
+        {/* 三、通用：外观、隐私、后台与更新，各自独立入口 */}
+        <View style={styles.card}>
+          <SettingSection
+            icon="color-palette-outline"
+            color={T.primaryText}
+            title="外观主题"
+            description="夜间建议使用深色，设置立即生效并只保存在本机。"
+            styles={styles}
+          >
+            <SegmentControl
+              options={[
+                { key: 'system', label: '跟随系统' },
+                { key: 'light', label: '浅色' },
+                { key: 'dark', label: '深色' },
+              ] as Array<{ key: ThemePreference; label: string }>}
+              value={themePref}
+              onChange={applyThemePref}
+              styles={styles}
+            />
+          </SettingSection>
+
+          <View style={styles.divider} />
+
+          <SettingSection
+            icon="lock-closed-outline"
+            color={T.successText}
+            title="隐私与数据"
+            description="录音与识别全在本机完成，不上传数据；录音保留 3 天自动清理，历史记录仅存于本机。"
+            styles={styles}
+          >
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: T.primary }]}
+              onPress={openPrivacyPolicy}
+            >
+              <Ionicons name="document-text-outline" size={16} color={T.onAccent} />
+              <Text style={styles.actionButtonText}>查看隐私政策</Text>
+            </TouchableOpacity>
+          </SettingSection>
+
+          <View style={styles.divider} />
+
+          <SettingSection
+            icon="battery-charging-outline"
+            color={T.dangerText}
+            title="后台运行"
+            description="息屏后持续录音需允许后台运行，部分品牌（小米 / 华为 / OPPO / vivo）还需在省电策略中关闭限制。"
+            styles={styles}
+          >
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: T.danger }]}
+              onPress={openBatterySettings}
+            >
+              <Ionicons name="shield-checkmark-outline" size={16} color={T.onAccent} />
+              <Text style={styles.actionButtonText}>去设置后台权限</Text>
+            </TouchableOpacity>
+          </SettingSection>
+
+          {!IS_STORE_BUILD && (
+            <>
+              <View style={styles.divider} />
+              <SettingSection
+                icon="cloud-download-outline"
+                color={T.primaryText}
+                title="应用更新"
+                description={`当前版本 ${CURRENT_VERSION}`}
+                styles={styles}
+              >
+                {updateCheckState === 'available' && latestRelease && (
+                  <View style={styles.newVersionBadge}>
+                    <Text style={styles.newVersionBadgeText}>可更新至 {latestRelease.version}</Text>
+                  </View>
+                )}
+                {updateCheckState === 'available' && latestRelease && (
+                  <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: T.primary }]}
+                    onPress={() => startApkInstall(latestRelease)}
+                  >
+                    <Ionicons name="download-outline" size={16} color={T.onAccent} />
+                    <Text style={styles.actionButtonText}>下载最新版本 APK</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={[
+                    styles.actionButton,
+                    updateCheckState === 'checking' && { opacity: 0.6 },
+                    { backgroundColor: T.primary },
+                  ]}
+                  onPress={() => checkUpdate(true)}
+                  disabled={updateCheckState === 'checking'}
+                >
+                  <Ionicons name="refresh-outline" size={16} color={T.onAccent} />
+                  <Text style={styles.actionButtonText}>
+                    {updateCheckState === 'checking' ? '检查中…' : '检查更新'}
+                  </Text>
+                </TouchableOpacity>
+              </SettingSection>
+            </>
+          )}
+        </View>
+
+        <Text style={styles.footerNote}>
+          静夜睡眠记录 v{CURRENT_VERSION} · 呼吸暂停提示仅供参考，不构成医疗诊断。
+        </Text>
       </ScrollView>
     </View>
   );

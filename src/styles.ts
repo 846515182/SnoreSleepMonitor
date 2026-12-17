@@ -1,7 +1,7 @@
 // 由 App.tsx 抽离的样式表工厂：所有颜色引用主题 token，所有间距/字号/圆角引用 theme 里的阶。
-// 由脚本从 App.tsx 的 StyleSheet.create 抽离后手工校订，勿在 App.tsx 内再维护样式。
+// 视觉方向：深夜蓝的安静感 —— 大留白、圆角卡片、统计格用浅色小方块而不是 1px 分割线。
 
-import { StatusBar as RNStatusBar, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { control, fontSize, fontWeight, radius, spacing } from './theme';
 import type { Theme } from './theme';
 
@@ -16,9 +16,9 @@ const surface = (T: Theme) =>
     : {
         backgroundColor: T.card,
         shadowColor: T.shadow,
-        shadowOffset: { width: 0, height: 4 },
+        shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.06 * T.shadowOpacityScale,
-        shadowRadius: 12,
+        shadowRadius: 16,
         elevation: 2,
       };
 
@@ -43,18 +43,19 @@ export const makeStyles = (T: Theme) =>
     },
     page: {
       padding: spacing.lg,
+      paddingBottom: spacing.xxl,
       gap: spacing.md,
     },
     /** 首页底部留出安全区，主按钮不与手势条贴边 */
     homeContent: {
       padding: spacing.lg,
-      paddingTop: spacing.md,
-      paddingBottom: spacing.xl,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.xxl,
       gap: spacing.md,
     },
     card: {
       ...surface(T),
-      borderRadius: radius.lg,
+      borderRadius: radius.xl,
       padding: spacing.lg,
       gap: spacing.md,
     },
@@ -62,11 +63,21 @@ export const makeStyles = (T: Theme) =>
       fontSize: fontSize.section,
       fontWeight: fontWeight.heavy,
       color: T.text,
+      letterSpacing: 0.2,
     },
     sectionTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    sectionCaption: {
+      fontSize: fontSize.caption,
+      color: T.textTertiary,
     },
     divider: {
       height: 1,
@@ -77,29 +88,36 @@ export const makeStyles = (T: Theme) =>
     headerBar: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.lg,
-      paddingTop: (RNStatusBar.currentHeight || 0) > 0 ? spacing.sm : spacing.md,
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      // 根容器已由 SafeAreaView 让出状态栏高度，这里不再叠加 statusBar 高度，
+      // 否则 Android 上顶栏会比 iOS 多出一截空白。
+      paddingTop: spacing.sm,
       paddingBottom: spacing.sm,
-      backgroundColor: T.card,
-      borderBottomWidth: 1,
-      borderBottomColor: T.border,
+      backgroundColor: T.background,
     },
     headerBack: {
       width: control.touch,
       height: control.touch,
-      alignItems: 'flex-start',
+      borderRadius: radius.md,
+      alignItems: 'center',
       justifyContent: 'center',
+      backgroundColor: T.card,
+      borderWidth: 1,
+      borderColor: T.border,
+    },
+    headerTitles: {
+      flex: 1,
     },
     headerTitle: {
-      fontSize: fontSize.section,
+      fontSize: fontSize.title,
       fontWeight: fontWeight.heavy,
       color: T.text,
-      letterSpacing: 0.2,
     },
-    headerSide: {
-      width: control.touch,
-      height: control.touch,
+    headerSubtitle: {
+      marginTop: 2,
+      fontSize: fontSize.caption,
+      color: T.textSecondary,
     },
 
     // ————————————————— 首页 —————————————————
@@ -109,10 +127,10 @@ export const makeStyles = (T: Theme) =>
       gap: spacing.md,
     },
     appIconCircle: {
-      width: 44,
-      height: 44,
+      width: 46,
+      height: 46,
       borderRadius: radius.md,
-      backgroundColor: T.primary,
+      backgroundColor: `${T.primary}16`,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -127,18 +145,17 @@ export const makeStyles = (T: Theme) =>
     subtitle: {
       fontSize: fontSize.caption,
       color: T.textSecondary,
-      marginTop: spacing.xs,
+      marginTop: 2,
     },
     updateBadge: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
       borderRadius: radius.pill,
-      borderWidth: 1,
-      borderColor: `${T.danger}80`,
+      backgroundColor: `${T.danger}16`,
       paddingVertical: spacing.xs,
       paddingHorizontal: spacing.md,
-      minHeight: 32,
+      minHeight: 30,
     },
     updateBadgeText: {
       color: T.dangerText,
@@ -171,53 +188,53 @@ export const makeStyles = (T: Theme) =>
     timerCard: {
       ...surface(T),
       borderRadius: radius.xl,
-      padding: spacing.lg,
-      gap: spacing.md,
+      padding: spacing.xl,
+      gap: spacing.lg,
     },
     timerZone: {
       alignItems: 'center',
       justifyContent: 'center',
+      gap: spacing.md,
       paddingVertical: spacing.sm,
+    },
+    /** 圆盘外的一圈淡色光晕，让计时器成为整屏视觉焦点 */
+    timerHalo: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: `${T.primary}0F`,
     },
     /** 计时圆盘：直径由 onLayout 自适应（宽高/圆角在 App.tsx 内联计算） */
     timerOrb: {
-      backgroundColor: T.tile,
+      backgroundColor: T.card,
       borderWidth: 1,
-      borderColor: T.border,
+      borderColor: `${T.primary}2E`,
       alignItems: 'center',
       justifyContent: 'center',
     },
     timerValue: {
-      fontWeight: fontWeight.bold,
+      fontWeight: fontWeight.heavy,
       color: T.text,
       fontVariant: ['tabular-nums'],
-      marginTop: spacing.sm,
+      marginTop: spacing.xs,
+      letterSpacing: 0.5,
     },
-    timerPill: {
+    timerStatus: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.xs,
-      backgroundColor: T.card,
-      borderWidth: 1,
-      borderColor: T.border,
-      borderRadius: radius.pill,
-      paddingVertical: spacing.xs,
-      paddingHorizontal: spacing.md,
-      marginTop: spacing.md,
+      gap: spacing.sm,
     },
-    timerDot: {
+    timerStatusDot: {
       width: 8,
       height: 8,
       borderRadius: radius.pill,
     },
-    timerLabel: {
+    timerStatusText: {
       fontSize: fontSize.caption,
       color: T.textSecondary,
-      fontWeight: fontWeight.bold,
-      letterSpacing: 0.5,
+      fontWeight: fontWeight.medium,
     },
     mainButton: {
-      height: control.touch,
+      height: 52,
       borderRadius: radius.md,
       flexDirection: 'row',
       alignItems: 'center',
@@ -245,56 +262,125 @@ export const makeStyles = (T: Theme) =>
       fontSize: fontSize.micro,
       color: T.textTertiary,
       flexShrink: 1,
+      textAlign: 'center',
+      lineHeight: 17,
     },
 
     // ————————————————— 统计格 —————————————————
     statsGrid: {
       flexDirection: 'row',
       alignItems: 'stretch',
+      gap: spacing.sm,
     },
-    statDivider: {
-      width: 1,
-      backgroundColor: T.border,
-      marginVertical: spacing.xs,
+    statsGridSpaced: {
+      marginTop: spacing.sm,
     },
-    /** 两排统计格之间的 1px 分隔线 */
-    statRowDivider: {
-      height: 1,
-      backgroundColor: T.border,
-      marginVertical: spacing.sm,
+    statsEmpty: {
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.lg,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: T.tile,
     },
-    /** 统计格末排的占位：让上下两排的格子宽度完全对齐 */
-    statSpacer: {
-      flex: 1,
+    statsEmptyTitle: {
+      fontSize: fontSize.body,
+      fontWeight: fontWeight.bold,
+      color: T.text,
     },
-    statCard: {
+    statsEmptyText: {
+      fontSize: fontSize.caption,
+      color: T.textSecondary,
+      textAlign: 'center',
+      lineHeight: 19,
+    },
+    statTile: {
       flex: 1,
       alignItems: 'center',
-      paddingVertical: spacing.xs,
       gap: spacing.xs,
+      paddingVertical: spacing.md,
+      paddingHorizontal: spacing.xs,
+      borderRadius: radius.lg,
+      backgroundColor: T.tile,
     },
-    statIconCircle: {
-      width: 28,
-      height: 28,
-      borderRadius: radius.pill,
+    statTileIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: radius.sm,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    statValue: {
+    statTileValue: {
       fontSize: fontSize.metric,
       fontWeight: fontWeight.heavy,
       color: T.text,
       fontVariant: ['tabular-nums'],
     },
-    statLabel: {
+    statTileLabel: {
       fontSize: fontSize.caption,
       color: T.textSecondary,
       fontWeight: fontWeight.medium,
     },
-    statDuration: {
+    statTileDuration: {
       fontSize: fontSize.micro,
       color: T.textTertiary,
       fontVariant: ['tabular-nums'],
+    },
+    /** 两排统计格之间的 1px 分隔线 */
+    /** 统计格末排的占位：让上下两排的格子宽度完全对齐 */
+
+    // ————————————————— 最近一晚 —————————————————
+    recentCard: {
+      ...surface(T),
+      borderRadius: radius.xl,
+      padding: spacing.lg,
+      gap: spacing.md,
+    },
+    recentMain: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    recentScore: {
+      width: 64,
+      height: 64,
+      borderRadius: radius.lg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    recentScoreValue: {
+      fontSize: fontSize.metric,
+      fontWeight: fontWeight.heavy,
+      color: T.onAccent,
+      fontVariant: ['tabular-nums'],
+      lineHeight: 28,
+    },
+    recentScoreUnit: {
+      fontSize: fontSize.micro,
+      color: T.onAccent,
+      fontWeight: fontWeight.bold,
+    },
+    recentInfo: {
+      flex: 1,
+      gap: 4,
+    },
+    recentMeta: {
+      fontSize: fontSize.caption,
+      color: T.textSecondary,
+    },
+    recentButton: {
+      height: 44,
+      borderRadius: radius.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      backgroundColor: `${T.primary}12`,
+    },
+    recentButtonText: {
+      color: T.primaryText,
+      fontSize: fontSize.body,
+      fontWeight: fontWeight.bold,
     },
 
     // ————————————————— 实时音量 —————————————————
@@ -334,6 +420,7 @@ export const makeStyles = (T: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: spacing.sm,
     },
     volumeState: {
       fontSize: fontSize.caption,
@@ -353,7 +440,7 @@ export const makeStyles = (T: Theme) =>
       gap: spacing.md,
       borderRadius: radius.md,
       padding: spacing.md,
-      minHeight: 52,
+      minHeight: 48,
     },
     bannerWarning: {
       backgroundColor: T.warningBg,
@@ -364,7 +451,7 @@ export const makeStyles = (T: Theme) =>
     bannerText: {
       flex: 1,
       fontSize: fontSize.caption,
-      lineHeight: 18,
+      lineHeight: 19,
     },
     bannerTextWarning: {
       color: T.warningFg,
@@ -373,7 +460,7 @@ export const makeStyles = (T: Theme) =>
       color: T.infoFg,
     },
     bannerAction: {
-      minHeight: 44,
+      minHeight: 36,
       justifyContent: 'center',
       borderRadius: radius.sm,
       paddingHorizontal: spacing.md,
@@ -393,20 +480,24 @@ export const makeStyles = (T: Theme) =>
     // ————————————————— 历史列表 —————————————————
     historyList: {
       padding: spacing.lg,
+      paddingBottom: spacing.xxl,
       gap: spacing.md,
     },
     historyItem: {
       ...surface(T),
       borderRadius: radius.lg,
       padding: spacing.lg,
+      gap: spacing.sm,
     },
-    historyRow: {
+    historyTop: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: spacing.md,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
     },
-    historyMain: {
-      flex: 1,
+    historyTopRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: spacing.xs,
     },
     historyTime: {
@@ -418,6 +509,7 @@ export const makeStyles = (T: Theme) =>
     historyMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: spacing.xs,
     },
     historyMeta: {
@@ -427,35 +519,25 @@ export const makeStyles = (T: Theme) =>
     historyCountRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: spacing.sm,
+      gap: spacing.md,
       marginTop: spacing.xs,
     },
     historyCount: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.xs,
-      backgroundColor: T.tile,
-      borderRadius: radius.sm,
-      paddingVertical: spacing.xs,
-      paddingHorizontal: spacing.sm,
+      gap: 3,
     },
     historyCountText: {
       fontSize: fontSize.caption,
       fontWeight: fontWeight.bold,
+      color: T.textSecondary,
       fontVariant: ['tabular-nums'],
-    },
-    historyRight: {
-      alignItems: 'flex-end',
-      gap: spacing.sm,
-    },
-    historyChevron: {
-      alignSelf: 'center',
     },
     qualityBadge: {
       borderRadius: radius.pill,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.xs,
-      minWidth: 62,
+      minWidth: 56,
       alignItems: 'center',
     },
     qualityText: {
@@ -463,29 +545,26 @@ export const makeStyles = (T: Theme) =>
       fontWeight: fontWeight.heavy,
       fontSize: fontSize.caption,
     },
-    apneaRiskBadge: {
+    riskChip: {
       borderRadius: radius.pill,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.xs,
-      minWidth: 62,
-      alignItems: 'center',
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 2,
     },
-    apneaRiskText: {
-      color: T.onAccent,
-      fontWeight: fontWeight.heavy,
-      fontSize: fontSize.caption,
+    riskChipText: {
+      fontSize: fontSize.micro,
+      fontWeight: fontWeight.bold,
     },
     emptyBox: {
       alignItems: 'center',
-      paddingTop: 64,
+      paddingTop: 72,
       gap: spacing.md,
       paddingHorizontal: spacing.xl,
     },
     emptyIconCircle: {
-      width: 88,
-      height: 88,
+      width: 96,
+      height: 96,
       borderRadius: radius.xl,
-      backgroundColor: `${T.primary}12`,
+      backgroundColor: `${T.primary}10`,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -498,49 +577,26 @@ export const makeStyles = (T: Theme) =>
       color: T.textSecondary,
       fontSize: fontSize.caption,
       textAlign: 'center',
-      lineHeight: 18,
+      lineHeight: 20,
     },
 
     // ————————————————— 记录详情 —————————————————
-    detailHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-    },
-    detailIconCircle: {
-      width: 44,
-      height: 44,
-      borderRadius: radius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    detailTitleBlock: {
-      flex: 1,
-    },
-    detailTime: {
-      fontSize: fontSize.title,
-      fontWeight: fontWeight.heavy,
-      color: T.text,
-      fontVariant: ['tabular-nums'],
-    },
-    detailSubTime: {
-      fontSize: fontSize.caption,
-      color: T.textSecondary,
-      marginTop: spacing.xs,
-    },
-    /** 详情页计数格：四列等宽，同一卡片内不留手工 margin */
+    /** 详情页计数格：三列等宽，每格是独立浅色块 */
     detailStatsGrid: {
       flexDirection: 'row',
       alignItems: 'stretch',
+      gap: spacing.sm,
     },
     detailStatCard: {
       flex: 1,
       alignItems: 'center',
       gap: spacing.xs,
-      paddingVertical: spacing.xs,
+      paddingVertical: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: T.tile,
     },
     detailStatValue: {
-      fontSize: fontSize.body,
+      fontSize: fontSize.section,
       fontWeight: fontWeight.heavy,
       color: T.text,
       fontVariant: ['tabular-nums'],
@@ -551,7 +607,7 @@ export const makeStyles = (T: Theme) =>
     },
     /** 时长/事件这类次要指标用行式列表，弱于上方计数格 */
     metricList: {
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       backgroundColor: T.tile,
       paddingHorizontal: spacing.md,
     },
@@ -576,37 +632,19 @@ export const makeStyles = (T: Theme) =>
       color: T.text,
       fontVariant: ['tabular-nums'],
     },
-    badgePair: {
-      flexDirection: 'row',
-      gap: spacing.md,
-    },
-    qualityBadgeLarge: {
-      flex: 1,
-      borderRadius: radius.md,
-      paddingVertical: spacing.md,
-      paddingHorizontal: spacing.sm,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    qualityTextLarge: {
-      color: T.onAccent,
-      fontSize: fontSize.body,
-      fontWeight: fontWeight.heavy,
-      textAlign: 'center',
-    },
     intensityRow: {
       flexDirection: 'row',
-      gap: spacing.md,
+      gap: spacing.sm,
     },
     intensityBlock: {
       flex: 1,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       paddingVertical: spacing.md,
       alignItems: 'center',
-      gap: spacing.xs,
+      gap: 2,
     },
     recordingBox: {
-      gap: spacing.md,
+      gap: spacing.sm,
     },
     clipButton: {
       height: control.touch,
@@ -615,9 +653,9 @@ export const makeStyles = (T: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.sm,
-      backgroundColor: `${T.primary}14`,
+      backgroundColor: `${T.primary}10`,
       borderWidth: 1,
-      borderColor: `${T.primary}59`,
+      borderColor: `${T.primary}3D`,
     },
     clipButtonDisabled: {
       opacity: 0.45,
@@ -638,14 +676,14 @@ export const makeStyles = (T: Theme) =>
       backgroundColor: T.card,
       borderWidth: 1,
       borderColor: T.border,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       paddingVertical: spacing.xl,
       gap: spacing.sm,
     },
     emptyEventBox: {
       alignItems: 'center',
       backgroundColor: T.successTint,
-      borderRadius: radius.md,
+      borderRadius: radius.lg,
       paddingVertical: spacing.xl,
       gap: spacing.sm,
     },
@@ -656,7 +694,7 @@ export const makeStyles = (T: Theme) =>
     disclaimerText: {
       color: T.textSecondary,
       fontSize: fontSize.caption,
-      lineHeight: 18,
+      lineHeight: 19,
     },
     timeline: {
       gap: spacing.sm,
@@ -668,19 +706,20 @@ export const makeStyles = (T: Theme) =>
       paddingVertical: spacing.md,
       paddingHorizontal: spacing.md,
       backgroundColor: T.tile,
-      borderRadius: radius.md,
-      borderLeftWidth: 3,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: T.border,
     },
     eventIconCircle: {
       width: 36,
       height: 36,
-      borderRadius: radius.md,
+      borderRadius: radius.sm,
       alignItems: 'center',
       justifyContent: 'center',
     },
     eventBody: {
       flex: 1,
-      gap: spacing.xs,
+      gap: 2,
     },
     eventIndex: {
       fontWeight: fontWeight.bold,
@@ -698,22 +737,29 @@ export const makeStyles = (T: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.sm,
-      backgroundColor: T.danger,
+      backgroundColor: `${T.danger}12`,
+      borderWidth: 1,
+      borderColor: `${T.danger}33`,
+    },
+    deleteButtonText: {
+      color: T.dangerText,
+      fontSize: fontSize.body,
+      fontWeight: fontWeight.bold,
     },
 
     // ————————————————— 设置 —————————————————
     settingSection: {
-      gap: spacing.md,
+      gap: spacing.sm,
     },
     settingHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.md,
+      gap: spacing.sm,
     },
     settingIconCircle: {
-      width: 36,
-      height: 36,
-      borderRadius: radius.md,
+      width: 34,
+      height: 34,
+      borderRadius: radius.sm,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -723,11 +769,19 @@ export const makeStyles = (T: Theme) =>
       lineHeight: 19,
     },
     thresholdValue: {
-      fontSize: fontSize.display,
+      fontSize: 36,
       fontWeight: fontWeight.heavy,
       color: T.text,
       textAlign: 'center',
       fontVariant: ['tabular-nums'],
+    },
+    /** 阈值调节区：一块浅色底板，把数值、说明与滑条收在一起 */
+    thresholdPanel: {
+      borderRadius: radius.lg,
+      backgroundColor: T.tile,
+      paddingVertical: spacing.md,
+      paddingHorizontal: spacing.md,
+      gap: spacing.sm,
     },
     sliderRow: {
       flexDirection: 'row',
@@ -748,7 +802,7 @@ export const makeStyles = (T: Theme) =>
     },
     thresholdTrack: {
       flex: 1,
-      height: 10,
+      height: 8,
       backgroundColor: T.border,
       borderRadius: radius.pill,
       overflow: 'hidden',
@@ -786,15 +840,8 @@ export const makeStyles = (T: Theme) =>
       fontSize: fontSize.body,
       fontWeight: fontWeight.bold,
     },
-    versionRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      flexWrap: 'wrap',
-      gap: spacing.sm,
-    },
     newVersionBadge: {
-      backgroundColor: `${T.danger}18`,
+      backgroundColor: `${T.danger}14`,
       borderRadius: radius.sm,
       paddingVertical: spacing.xs,
       paddingHorizontal: spacing.md,
@@ -808,7 +855,7 @@ export const makeStyles = (T: Theme) =>
     // ————————————————— 分段控件 —————————————————
     segmentRow: {
       flexDirection: 'row',
-      backgroundColor: T.border,
+      backgroundColor: T.tile,
       borderRadius: radius.md,
       padding: spacing.xs,
       gap: spacing.xs,
@@ -829,7 +876,7 @@ export const makeStyles = (T: Theme) =>
       elevation: 1,
     },
     segmentText: {
-      fontSize: fontSize.body,
+      fontSize: fontSize.caption,
       fontWeight: fontWeight.medium,
       color: T.textSecondary,
     },
@@ -839,9 +886,43 @@ export const makeStyles = (T: Theme) =>
     },
 
     // ————————————————— 首次启动隐私同意页 —————————————————
-    consentBullet: {
+    consentHero: {
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingTop: spacing.xl,
+      paddingBottom: spacing.sm,
+    },
+    consentHeroIcon: {
+      width: 72,
+      height: 72,
+      borderRadius: radius.xl,
+      backgroundColor: `${T.primary}14`,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    consentTitle: {
+      fontSize: 24,
+      fontWeight: fontWeight.heavy,
+      color: T.text,
+      textAlign: 'center',
+    },
+    consentSubtitle: {
+      fontSize: fontSize.caption,
+      color: T.textSecondary,
+      textAlign: 'center',
+    },
+    consentPoint: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.sm,
+    },
+    consentPointIcon: {
+      marginTop: 2,
+    },
+    consentPointText: {
+      flex: 1,
       fontSize: fontSize.body,
-      lineHeight: 22,
+      lineHeight: 21,
       color: T.textSecondary,
     },
     consentLink: {
@@ -855,7 +936,7 @@ export const makeStyles = (T: Theme) =>
     // ————————————————— 弹窗 —————————————————
     modalOverlay: {
       flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.5)',
+      backgroundColor: 'rgba(0,0,0,0.55)',
       alignItems: 'center',
       justifyContent: 'center',
       padding: spacing.xl,
@@ -873,8 +954,8 @@ export const makeStyles = (T: Theme) =>
     updateIconCircle: {
       width: 64,
       height: 64,
-      borderRadius: radius.xl,
-      backgroundColor: `${T.primary}15`,
+      borderRadius: radius.lg,
+      backgroundColor: `${T.primary}14`,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -890,7 +971,7 @@ export const makeStyles = (T: Theme) =>
     },
     progressTrack: {
       width: '100%',
-      height: 10,
+      height: 8,
       backgroundColor: T.border,
       borderRadius: radius.pill,
       overflow: 'hidden',
@@ -904,6 +985,13 @@ export const makeStyles = (T: Theme) =>
       fontSize: fontSize.section,
       fontWeight: fontWeight.heavy,
       color: T.primaryText,
+    },
+    footerNote: {
+      textAlign: 'center',
+      fontSize: fontSize.micro,
+      color: T.textTertiary,
+      lineHeight: 18,
+      paddingHorizontal: spacing.lg,
     },
   });
 
