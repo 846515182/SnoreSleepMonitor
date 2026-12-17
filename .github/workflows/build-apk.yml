@@ -207,6 +207,9 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 新版 SDK 已移除 'tools' 包，不指定会尝试安装不存在的包并失败
+          packages: 'platform-tools'
 
       - name: Install dependencies
         run: npm ci
