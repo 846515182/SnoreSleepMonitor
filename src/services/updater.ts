@@ -8,6 +8,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import Constants from 'expo-constants';
 
 import { parseChecksumHashes } from '../logic/checksum';
+import { isProtectedCacheEntry } from '../logic/cacheProtect';
 import { getInstallerReturnFeedback, type UpdateStage } from '../logic/updateUi';
 import { formatBytes } from '../utils/format';
 
@@ -174,14 +175,14 @@ export async function cleanUpdateCache(keepFileName?: string): Promise<void> {
 export async function cleanAppCache(excludeApkName?: string, protectedUris: string[] = []): Promise<void> {
   try {
     if (!FileSystem.cacheDirectory) return;
-    const protectedSet = new Set(protectedUris.filter(Boolean));
     const entries = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
     await Promise.all(
       entries.map(async (name) => {
         if (name === excludeApkName) return;
         if (name.startsWith('update_') && name.endsWith('.apk')) return; // 由 cleanUpdateCache 管理
         const itemUri = cachePath(name);
-        if (protectedSet.has(itemUri)) return;
+        // 归一化后比较：file:// 前缀、百分号编码、重复斜杠都不能让保护失效
+        if (isProtectedCacheEntry(itemUri, protectedUris)) return;
         try {
           const info = await FileSystem.getInfoAsync(itemUri);
           if (info.exists && info.isDirectory) return; // 不删除目录，避免误删关键数据

@@ -144,6 +144,21 @@ test('磨牙/梦话需要过音量门槛，远处电视和底噪不能误记', (
   );
 });
 
+test('推理失败的 -100dB 哨兵帧整帧作废，不触发任何事件或呼吸音', () => {
+  const flags = classifyFrame(
+    { topClass: 'apnea', confidences: { apnea: 0.9, snoring: 0.9, talking: 0.9 }, amplitudeDb: -100 },
+    TH
+  );
+  assert.equal(flags.apneaSound, false, '无音频哨兵不能触发呼吸音收口');
+  assert.equal(flags.breath, false);
+  assert.equal(flags.loud, false);
+  assert.equal(flags.noise, false);
+  assert.equal(flags.snore, false);
+  assert.equal(flags.grind, false);
+  assert.equal(flags.talk, false);
+  assert.equal(flags.turn, false);
+});
+
 test('异常呼吸音用于收口暂停，同时作为可听声音记录', () => {
   const flags = classifyFrame(
     { topClass: 'apnea', confidences: { apnea: 0.5, noise: 0.2 }, amplitudeDb: -45 },

@@ -101,3 +101,50 @@ test('界面组件：统计格用独立浅色块，风险标签用专用文字�
   const labels = read('src/utils/labels.ts');
   assert.ok(labels.includes('export function getApneaRiskTextColor'), '缺少风险文字色函数');
 });
+
+test('赞赏支持：设置页 GitHub 版有入口与弹层，商店版不展示', () => {
+  const app = read('App.tsx');
+  assert.ok(
+    app.includes("require('./assets/sponsor/wechat-reward.png')"),
+    '赞赏码图片没有打包进应用资源'
+  );
+  assert.ok(app.includes('title="赞赏支持"'), '设置页缺少赞赏支持区块');
+  assert.ok(app.includes('查看赞赏码'), '设置页缺少查看赞赏码按钮');
+  assert.ok(app.includes('isSponsorVisible'), '缺少赞赏弹层状态');
+  assert.ok(app.includes('打开微信「扫一扫」'), '赞赏弹层缺少扫码说明');
+  assert.ok(app.includes('赞赏完全自愿'), '赞赏说明缺少自愿声明');
+  assert.ok(app.includes('source={SPONSOR_QR}'), '赞赏弹层没有展示赞赏码');
+
+  // 赞赏入口与「应用更新」同在 !IS_STORE_BUILD 分支内：商店版纯离线，不展示赞赏
+  const storeGuard = app.indexOf('{!IS_STORE_BUILD && (');
+  const updateSection = app.indexOf('title="应用更新"');
+  const sponsorSection = app.indexOf('title="赞赏支持"');
+  assert.ok(storeGuard > 0 && updateSection > storeGuard && sponsorSection > updateSection,
+    '赞赏支持没有放在 GitHub 版专属区块内');
+  const storeClose = app.indexOf(')}', sponsorSection);
+  assert.ok(storeClose > sponsorSection, '赞赏支持区块没有正常闭合');
+
+  // 弹层二维码尺寸随屏幕收缩，320 宽窄屏不溢出
+  assert.ok(app.includes('sponsorQrSize'), '赞赏码尺寸没有自适应窄屏');
+  const styles = read('src/styles.ts');
+  assert.ok(styles.includes('sponsorModal:'), '缺少赞赏弹层样式');
+  assert.ok(styles.includes('sponsorQrWrap:'), '缺少赞赏码容器样式');
+});
+
+test('赞赏支持：README 展示横幅与说明，商店版口径一致', () => {
+  const readme = read('README.md');
+  assert.ok(readme.includes('## 赞赏支持'), 'README 缺少赞赏支持章节');
+  assert.ok(readme.includes('assets/sponsor/readme-banner.png'), 'README 没有展示赞赏横幅');
+  assert.ok(readme.includes('assets/sponsor/wechat-reward.png'), 'README 没有提供原码链接');
+  assert.ok(readme.includes('完全自愿'), 'README 缺少自愿声明');
+  assert.ok(readme.includes('小米商店版'), 'README 没有说明商店版不展示赞赏');
+});
+
+test('缓存清理遵守 protectedUris，录音目录不在缓存目录内', () => {
+  const updater = read('src/services/updater.ts');
+  assert.ok(updater.includes('isProtectedCacheEntry(itemUri, protectedUris)'), '清理缓存没有跳过受保护文件');
+  assert.ok(updater.includes('if (!FileSystem.cacheDirectory) return;'), '清理范围应限制在 cacheDirectory');
+  const app = read('App.tsx');
+  assert.ok(app.includes('protectedUris: collectProtectedUris()'), '安装更新时没有传入录音保护列表');
+  assert.ok(app.includes('cleanAppCache(undefined, collectProtectedUris())'), '手动清理缓存时没有传入录音保护列表');
+});

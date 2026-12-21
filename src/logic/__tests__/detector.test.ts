@@ -77,6 +77,20 @@ test('断帧超过上限时先落定上一段，不会把空白并进来', () =>
   assert.equal(det.flush()?.type, 'snore');
 });
 
+test('可选 turn 字段：传 true 记翻身帧，不传时按 false 处理', () => {
+  const det = new SoundEventDetector();
+  for (let i = 0; i < 3; i += 1) {
+    det.push(i * FRAME, { snore: false, grind: false, talk: false, turn: true }, 0, -40);
+  }
+  assert.equal(det.flush()?.type, 'turn');
+
+  const legacy = new SoundEventDetector();
+  for (let i = 0; i < 3; i += 1) {
+    legacy.push(i * FRAME, { snore: false, grind: false, talk: false }, 0, -40);
+  }
+  assert.equal(legacy.flush(), null, '旧调用方不传 turn 且没有其他声音时不应生成事件');
+});
+
 test('推理失败的 -100dB 哨兵值不能撑大音量起伏', () => {
   // 2dB 起伏 + 0.70 置信度：本来就不该认
   const clean = new SoundEventDetector();

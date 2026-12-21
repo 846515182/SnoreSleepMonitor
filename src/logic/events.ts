@@ -215,9 +215,12 @@ export function classifyFinalEvent(
     (stats.bursts >= MIN_SNORE_BURSTS ||
       (stats.modulationDb >= MIN_SINGLE_BURST_MOD_DB && (stats.envelopeReversals ?? 0) >= 3));
 
-  // 一口气到底的连续鼾：没有回合可数，用「不超过 45 秒 + 高置信度」兜底
+  // 一口气到底的连续鼾：没有回合可数，用「不超过 45 秒 + 高置信度」兜底。
+  // 只允许单个 burst：一旦出现换气/停顿（bursts >= 2），就必须走上面的包络判据，
+  // 否则「响—停」多回合但音量几乎不变的风扇/空调声也能靠这一条混进来。
   const steadyButConfident =
     enoughSnore &&
+    stats.bursts <= 1 &&
     durationMs <= STEADY_SNORE_MS &&
     snoreRatio >= STEADY_SNORE_RATIO &&
     maxSnoreConf >= STEADY_SNORE_CONF;

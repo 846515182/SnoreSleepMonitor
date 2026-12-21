@@ -55,7 +55,8 @@ export class ApneaTracker {
   private contextMs: number;
 
   private silenceStartMs: number | null = null;
-  private lastLoudMs: number | null = null;
+  /** 最近一次「有效声音」帧（响亮帧或呼吸帧）的时间，用作下一段静音的起点锚 */
+  private lastActiveMs: number | null = null;
   private lastBreathMs: number | null = null;
 
   constructor(options: ApneaTrackerOptions) {
@@ -67,7 +68,7 @@ export class ApneaTracker {
   /** 会话开始/阈值变化时重置状态 */
   reset(): void {
     this.silenceStartMs = null;
-    this.lastLoudMs = null;
+    this.lastActiveMs = null;
     this.lastBreathMs = null;
   }
 
@@ -111,11 +112,13 @@ export class ApneaTracker {
           };
         }
       }
-      if (signal.loud) this.lastLoudMs = elapsedMs;
+      // 呼吸帧即使不是「响亮帧」（例如被稳态轰鸣抑制的喘息）也属于有效声音，
+      // 必须一起推进锚点，否则下一段静音会从更早的响亮帧起算而多计时长。
+      this.lastActiveMs = elapsedMs;
       if (signal.breath) this.lastBreathMs = elapsedMs;
     } else if (this.silenceStartMs === null) {
-      // 从最后一次响亮帧开始计算静音，避免起点晚于真实静默开始
-      this.silenceStartMs = this.lastLoudMs !== null ? this.lastLoudMs : elapsedMs;
+      // 从最后一次有效声音帧开始计算静音，避免起点晚于真实静默开始
+      this.silenceStartMs = this.lastActiveMs !== null ? this.lastActiveMs : elapsedMs;
     }
 
     return emitted;

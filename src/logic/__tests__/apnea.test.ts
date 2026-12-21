@@ -116,6 +116,20 @@ test('静音起点锚定在最后一次响亮帧，而不是下一帧', () => {
   assert.equal(events[0]!.end, 14_300);
 });
 
+test('仅有呼吸帧（不是响亮帧）也会推进静音起点锚，避免多计时长', () => {
+  const tracker = new ApneaTracker({ minSilenceMs: 10_000 });
+  const events = runTracker(tracker, [
+    { t: 0, loud: true, breath: true },
+    { t: 2_000, loud: false, breath: true }, // 呼吸帧结束上一段静音，并成为下一段静音的锚点
+    { t: 3_000, loud: false, breath: false },
+    { t: 14_000, loud: false, breath: false },
+    { t: 14_500, loud: true, breath: true },
+  ]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.start, 2_000, '静音应从最后一次呼吸帧起算，而不是更早的响亮帧');
+  assert.equal(events[0]!.end, 14_500);
+});
+
 test('reset 后不残留上一轮状态', () => {
   const tracker = new ApneaTracker({ minSilenceMs: 10_000 });
   tracker.onFrame(0, { loud: true, breath: true });

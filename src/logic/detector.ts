@@ -126,7 +126,10 @@ export class SoundEventDetector {
     const t = Math.max(elapsedMs, this.lastFrameMs);
     this.lastFrameMs = t;
 
-    const typed = frame.snore || frame.grind || frame.talk || frame.turn === true;
+    // turn 是可选字段（旧调用方不传时按 false），先归一化成布尔再参与判定，
+    // 避免 `undefined` 与 `false` 在 typed / turnFrames 两处出现不一致。
+    const turn = frame.turn === true;
+    const typed = frame.snore || frame.grind || frame.talk || turn;
     const noise = frame.noise === true && !typed;
     const loud = typed || noise;
     let finalized: SoundEvent | null = null;
@@ -204,7 +207,7 @@ export class SoundEventDetector {
     }
     if (frame.grind) d.grindFrames += 1;
     if (frame.talk) d.talkFrames += 1;
-    if (frame.turn) d.turnFrames += 1;
+    if (turn) d.turnFrames += 1;
     if (noise) d.noiseFrames += 1;
     const label = frame.soundLabel?.trim();
     if (label) d.labelCounts.set(label, (d.labelCounts.get(label) ?? 0) + 1);

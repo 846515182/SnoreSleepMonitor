@@ -4,6 +4,7 @@ import {
   AppState,
   BackHandler,
   FlatList,
+  Image,
   NativeModules,
   DeviceEventEmitter,
   ScrollView,
@@ -101,6 +102,8 @@ const AudioMeter = NativeModules.AudioMeter;
 // 常量
 /** 版本号由 app.config.js 从 package.json 注入，消除三处硬编码漂移 */
 const CURRENT_VERSION = (Constants.expoConfig?.version as string) || '0.0.0';
+/** 微信赞赏码：设置页弹层与 README 共用同一张图（480×480，四周留有扫码静区） */
+const SPONSOR_QR = require('./assets/sponsor/wechat-reward.png');
 /**
  * 应用商店版本（STORE_BUILD=1）：
  * 国内商店明确禁止应用内下载/安装 APK，因此商店版不检查更新、不申请安装权限；
@@ -275,6 +278,7 @@ function AppInner() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadStatus, setDownloadStatus] = useState('准备下载…');
+  const [isSponsorVisible, setIsSponsorVisible] = useState(false);
 
   // 首次启动先展示隐私与用途说明，用户同意后再请求麦克风权限
   // （null = 启动加载中，false = 尚未同意，true = 已同意）
@@ -284,6 +288,8 @@ function AppInner() {
   // 计时圆盘直径按屏幕宽度推导：onLayout 反馈式取值会在窄屏/字体放大时把圆盘越算越小。
   const { width: windowWidth } = useWindowDimensions();
   const orbSize = Math.max(132, Math.min(224, windowWidth - 140));
+  // 赞赏弹层：320 宽窄屏也要放得下二维码（弹层 + 遮罩各留 24 内边距）
+  const sponsorQrSize = Math.max(168, Math.min(232, windowWidth - 144));
 
   const colorScheme = useColorScheme();
   const T = resolveTheme(colorScheme, themePref);
@@ -3082,6 +3088,23 @@ function AppInner() {
                   </Text>
                 </TouchableOpacity>
               </SettingSection>
+
+              <View style={styles.divider} />
+              <SettingSection
+                icon="heart-outline"
+                color={T.dangerText}
+                title="赞赏支持"
+                description="静夜睡眠记录完全免费、完全离线。如果它帮到了你，可以请作者喝杯咖啡；赞赏完全自愿，不影响任何功能。"
+                styles={styles}
+              >
+                <TouchableOpacity
+                  style={[styles.actionButton, { backgroundColor: T.primary }]}
+                  onPress={() => setIsSponsorVisible(true)}
+                >
+                  <Ionicons name="qr-code-outline" size={16} color={T.onAccent} />
+                  <Text style={styles.actionButtonText}>查看赞赏码</Text>
+                </TouchableOpacity>
+              </SettingSection>
             </>
           )}
         </View>
@@ -3130,6 +3153,50 @@ function AppInner() {
               onPress={cancelDownload}
             >
               <Text style={styles.mainButtonText}>取消下载</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        transparent
+        animationType="fade"
+        visible={isSponsorVisible}
+        onRequestClose={() => setIsSponsorVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.sponsorModal}>
+            <View style={styles.sponsorHeader}>
+              <View style={[styles.sponsorIconCircle, { backgroundColor: `${T.danger}20` }]}>
+                <Ionicons name="heart" size={20} color={T.dangerText} />
+              </View>
+              <Text style={styles.updateModalTitle}>赞赏支持</Text>
+            </View>
+            <Text style={styles.sponsorSubtitle}>
+              如果静夜睡眠记录帮到了你，可以请作者喝杯咖啡
+            </Text>
+            <View
+              style={[
+                styles.sponsorQrWrap,
+                { width: sponsorQrSize, height: sponsorQrSize },
+              ]}
+            >
+              <Image
+                source={SPONSOR_QR}
+                style={styles.sponsorQr}
+                resizeMode="contain"
+                accessibilityLabel="微信赞赏码：看流年"
+              />
+            </View>
+            <Text style={styles.sponsorHint}>打开微信「扫一扫」，识别上方赞赏码</Text>
+            <Text style={styles.sponsorNote}>
+              赞赏完全自愿，不解锁任何功能，也不影响后续更新。
+            </Text>
+            <TouchableOpacity
+              style={[styles.actionButton, styles.sponsorCloseButton, { backgroundColor: T.primary }]}
+              onPress={() => setIsSponsorVisible(false)}
+            >
+              <Text style={styles.actionButtonText}>关闭</Text>
             </TouchableOpacity>
           </View>
         </View>

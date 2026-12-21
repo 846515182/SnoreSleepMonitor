@@ -88,6 +88,12 @@ test('一口气到底的连续鼾：45 秒以内且置信度 >= 0.75 才认', ()
   );
 });
 
+test('多回合但音量几乎不变的连续声：不能靠 45 秒兜底混成鼾声', () => {
+  const flat: EpisodeStats = { modulationDb: 1.5, bursts: 3 };
+  const evt = classifyFinalEvent(20_000, { snore: 20, grind: 0, talk: 0, total: 20 }, 0.9, flat);
+  assert.equal(evt?.type, 'noise', '有换气回合就必须有呼吸包络，稳态风扇不能靠置信度过关');
+});
+
 test('打鼾时长不足 -> 不记成鼾声，兜底记成噪音', () => {
   const evt = classifyFinalEvent(MIN_SNORE_MS - 1, { snore: 9, grind: 0, talk: 1, total: 10 }, 0.3, snoreShape);
   assert.equal(evt?.type, 'noise');

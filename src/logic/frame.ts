@@ -37,6 +37,9 @@ export const TALK_MIN_DB = -50;
 /** YAMNet 异常呼吸音（喘息/喘鸣/喷气）置信度：只用于确认一次暂停结束 */
 export const APNEA_SOUND_CONF = 0.45;
 
+/** 低于该值视为原生层的「无音频」哨兵（推理失败/完全无声），整帧作废 */
+export const SENTINEL_DB = -95;
+
 /** 默认阈值（设置页可调） */
 export const DEFAULT_SNORE_CONFIDENCE = 0.55;
 export const DEFAULT_GRIND_CONFIDENCE = 0.4;
@@ -110,6 +113,21 @@ export interface FrameFlags {
  * 但它们到手机时已经很轻；真人打鼾（手机放床头）基本都在 -50dB 以上。
  */
 export function classifyFrame(frame: FrameInput, t: Thresholds): FrameFlags {
+  // 原生层推理失败/完全无声会给出 -100 哨兵值：这不是「很轻的声音」，
+  // 而是无效帧。若继续参与判定，置信度类标志（如 apneaSound）可能在无音频时误触发。
+  if (!Number.isFinite(frame.amplitudeDb) || frame.amplitudeDb <= SENTINEL_DB) {
+    return {
+      snore: false,
+      grind: false,
+      talk: false,
+      turn: false,
+      noise: false,
+      apneaSound: false,
+      loud: false,
+      breath: false,
+    };
+  }
+
   const sConf = frame.confidences.snoring ?? 0;
   const gConf = frame.confidences.grinding ?? 0;
   const tConf = frame.confidences.talking ?? 0;
